@@ -6,6 +6,23 @@ This reference covers complete WAV uploads on a workstation or other host that a
 
 `POST /deviceapi/ai-services/v1/audio/transcriptions`
 
+```http
+POST /deviceapi/ai-services/v1/audio/transcriptions
+Authorization: Device <Base64(eui + ":" + deviceKey)>
+Content-Type: multipart/form-data; boundary=BOUNDARY
+
+--BOUNDARY
+Content-Disposition: form-data; name="file"; filename="audio.wav"
+Content-Type: audio/wav
+
+<complete WAV bytes>
+--BOUNDARY
+Content-Disposition: form-data; name="response_format"
+
+json
+--BOUNDARY--
+```
+
 Multipart fields: binary `file` and optional `response_format=json`. Before transmission, the script parses RIFF/fmt/data and validates the format, byte counts, and duration.
 
 Returns `{text}` JSON. Empty text can mean no speech was recognized; do not resubmit automatically. ASR and STT name the same capability.
