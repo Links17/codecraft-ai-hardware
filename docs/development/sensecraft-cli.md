@@ -56,14 +56,14 @@ Existing configurations do not require another account login or device creation.
 The CLI supplies development-device credentials; local import is independent of
 CodeCraft API availability.
 
-The documented 0.5.0 profile summary and devkit outputs do not export a CodeCraft
-Device API origin. A platform gateway used for account-authenticated /openapi
-calls does not establish the Device-authenticated /deviceapi route. Until the
-external CLI publishes a service-specific endpoint contract, obtain the matching
-origin from the service's published environment configuration. Do not add a
-repository CLI proxy, parse private CLI configuration or guess a domain.
-Automatic discovery remains [OPT-22](optimization-plan.md), not an implemented
-Skill feature.
+The CLI supplies development-device credentials and does not export the Device
+API origin. After an active profile exists, list the development device and run
+`device devkit key`. Browser login and `auth add` do not return a DeviceKey.
+The published device gateway is production `https://api-gateway.seeed.cc` and
+test `https://test-api-gateway.seeed.cc`. An existing `CODECRAFT_API_ORIGIN`
+wins. Do not add a repository CLI proxy, parse private CLI configuration or
+invent another host. Automatic CLI endpoint discovery remains
+[OPT-22](optimization-plan.md), not an implemented Skill feature.
 
 ## Offline verification
 

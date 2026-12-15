@@ -93,10 +93,11 @@ provides IDs, operations and separate versions.
 Each inference package's onboarding reference explains API-origin lookup, EUI/DeviceKey
 retrieval, private import and access checking; see the
 [LLM onboarding reference](codecraft-capabilities-llm/references/onboarding.md) for the common
-flow. Reuse existing configuration. The documented CLI release does not export a
-CodeCraft Device API origin; its platform gateway alone does not establish that
-service mapping. Missing-origin work must preserve existing credentials and
-must not block independent local import or configured CLI provisioning.
+flow. Reuse existing configuration. Production Device API origin is
+`https://api-gateway.seeed.cc`; test is `https://test-api-gateway.seeed.cc`.
+The CLI does not export that origin. After login, fetch the EUI and DeviceKey
+with the CLI; do not ask the user to paste them. A missing origin must not block
+local credential import, and missing credentials must not block application code.
 
 Before an authorized API task, confirm network/TLS, privacy and credential-reference
 availability. Set CODECRAFT_API_ORIGIN and CODECRAFT_DEVICE_FILE according to the

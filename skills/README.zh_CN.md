@@ -59,7 +59,7 @@ Skills 负责硬件开发工作流和独立云端客户端。设备事实与原�
 
 OTA 包是由 Owner 操作的工具，没有 contract.json：它使用 Owner 的 SenseCraft 访问令牌（不是 DeviceKey）认证，所有写操作都需要 `--confirm`。推理包包含 contract.json、SKILL.md、公开 API/设备接入/原生集成参考、可移植的 C 认证头文件、Agent 元数据和包内脚本。MQTT 包在本地规划客户端身份和 topic，不建立 Broker 连接。组织 ID、设备 EUI、`device_key` 和 Access Key 的命令以 [sensecraft-cli](https://github.com/Seeed-Solution/sensecraft-cli) 为准，本仓库不复制这些命令。复制完整目录即可独立使用。推理功能的 MCU/Linux 集成使用设备自己的网络栈；Python 和 SenseCraft CLI 是工作站工具，不是固件依赖。可选辅助脚本需要 Python 3.10+；实时流需要 websockets==15.0.1，图像解码需要 Python 3.11+ 和 Pillow==13.0.0，按各包说明配置环境。无需硬件目录、兄弟包或仓库 CLI。准确限制、默认值、计费声明和未知项由该包契约与 API 参考说明；[生成索引](../docs/skill-inventory.json)提供 ID、操作及各自版本。
 
-各推理包的接入参考说明 API 地址来源、EUI/DeviceKey 获取、私有文件导入及访问检查；共同流程见 [LLM 接入参考](codecraft-capabilities-llm/references/onboarding.md)。优先复用现有配置。文档所依据的 CLI 版本尚未导出 CodeCraft Device API 地址，仅有平台网关不能证明对应服务映射。缺少地址时应保留现有凭证，不应阻断独立的本地导入或已配置环境中的 CLI 设备接入操作。
+各推理包的接入参考说明 API 地址来源、EUI/DeviceKey 获取、私有文件导入及访问检查；共同流程见 [LLM 接入参考](codecraft-capabilities-llm/references/onboarding.md)。优先复用现有配置。生产环境 Device API 地址是 `https://api-gateway.seeed.cc`，测试环境是 `https://test-api-gateway.seeed.cc`。CLI 不导出该地址。登录后用 CLI 取 EUI 和 DeviceKey，不要让用户把这两项贴进对话。缺少地址不阻断本地导入；缺少凭证不阻断应用代码。
 
 执行已授权 API 任务前，确认网络/TLS、隐私决定和凭证引用可用性。按包内说明配置 CODECRAFT_API_ORIGIN 与 CODECRAFT_DEVICE_FILE，真实凭证、输入和输出保存在包外。服务路由固定，不能传入模型、供应商或音色覆盖参数。LLM 成功需要正常结束状态；实时恢复使用原始幂等键，不会自动重放音频。媒体默认保存在本地，仅在明确需要时归档；归档失败保留本地结果，不授权再次生成。
 
