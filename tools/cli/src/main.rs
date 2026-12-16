@@ -14,8 +14,74 @@ struct Args {
     #[command(subcommand)]
     command: Commands,
 }
+#[derive(clap::Args)]
+#[command(group=clap::ArgGroup::new("trust").args(["index","sha256"]).multiple(false))]
+struct SetupArgs {
+    #[arg(default_value = ".")]
+    path: PathBuf,
+    #[arg(long, value_parser = ["lite"])]
+    backend: String,
+    #[arg(long, conflicts_with="apply", required_unless_present="apply", requires_all=["archive","trust"])]
+    plan: bool,
+    #[arg(long, requires = "plan_sha256", conflicts_with_all=["archive","sha256","base","index","signature","public_key","channel","min_generation"])]
+    apply: bool,
+    #[arg(long, requires = "plan")]
+    archive: Option<PathBuf>,
+    #[arg(long, requires = "plan")]
+    sha256: Option<String>,
+    #[arg(long, requires = "plan")]
+    base: Option<PathBuf>,
+    #[arg(long, requires_all=["plan","signature","public_key","channel","min_generation"])]
+    index: Option<PathBuf>,
+    #[arg(long, requires = "index")]
+    signature: Option<PathBuf>,
+    #[arg(long, requires = "index")]
+    public_key: Option<String>,
+    #[arg(long, requires = "index")]
+    channel: Option<String>,
+    #[arg(long, requires = "index")]
+    min_generation: Option<u64>,
+    #[arg(long, requires = "apply")]
+    plan_sha256: Option<String>,
+}
+
+impl SetupArgs {
+    fn run(self) -> Result<J> {
+        use codecraft::{lite_auth::Auth, lite_setup};
+        let root = self.path.canonicalize()?;
+        if self.apply {
+            return lite_setup::apply(&root, &self.plan_sha256.context("Expected --plan-sha256")?);
+        }
+        let archive = self.archive.context("Expected --archive")?;
+        if let Some(index) = self.index {
+            let auth = Auth {
+                index,
+                signature: self.signature.context("Expected --signature")?,
+                public_key: self.public_key.context("Expected --public-key")?,
+                channel: self.channel.context("Expected --channel")?,
+                min_generation: self.min_generation.context("Expected --min-generation")?,
+            };
+            lite_setup::plan_signed(&root, &archive, self.base.as_deref(), &auth)
+        } else {
+            lite_setup::plan(
+                &root,
+                &archive,
+                &self.sha256.context("Expected --sha256")?,
+                self.base.as_deref(),
+            )
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Commands {
+    /// Plan or apply a local, pinned installation for this application.
+    Setup(Box<SetupArgs>),
+    /// Experimental local SDK capture, distribution and offline native builds.
+    Lite {
+        #[command(subcommand)]
+        command: codecraft::lite::Command,
+    },
     Catalog,
     /// Inspect the selected native environment without building or changing locks.
     Doctor {
@@ -47,6 +113,15 @@ enum Commands {
         skills: Option<PathBuf>,
     },
     New {
+        /// Full exports use the local repository. Lite requires an exact signed template.
+        #[arg(long, value_parser=["full","lite"], default_value="full")]
+        backend: String,
+        /// Explicit local trust configuration, or CODECRAFT_LITE_CONFIG.
+        #[arg(long)]
+        lite_config: Option<PathBuf>,
+        /// Require an authenticated cached index and all selected archives.
+        #[arg(long)]
+        offline: bool,
         #[arg(long)]
         target: String,
         #[arg(long)]
@@ -67,7 +142,11 @@ enum Commands {
         path: PathBuf,
         #[arg(long)]
         toolchain: bool,
+        /// Explicit toolchain selection. Omitting --toolchain keeps the current selection.
+        #[arg(long, requires="toolchain", value_parser = ["full","lite"])]
+        backend: Option<String>,
     },
+    /// Build a locked application. JSON reports native status, elapsed time and log paths.
     BuildProject {
         path: PathBuf,
     },
@@ -128,6 +207,8 @@ fn run(mut a: Args) -> Result<(J, i32)> {
         .canonicalize()
         .context("Repository/project root is unavailable")?;
     Ok(match a.command {
+        Commands::Lite { command } => (command.run(&a.root)?, 0),
+        Commands::Setup(setup) => (setup.run()?, 0),
         Commands::Doctor { target } => {
             let data = codecraft::environment::inspect(&a.root, &target)?;
             let exit = if data["status"] == "passed" { 0 } else { 2 };
@@ -209,24 +290,63 @@ fn run(mut a: Args) -> Result<(J, i32)> {
             output,
             brief,
             skills,
-        } => (
-            project::create(
-                &Catalog::load(&a.root)?,
-                &target,
-                &example,
-                variant.as_deref(),
-                &output,
-                brief.map(|p| read(&p)).transpose()?,
-                skills.map(|p| read(&p)).transpose()?.unwrap_or(json!([])),
-            )?,
-            0,
-        ),
+            backend,
+            lite_config,
+            offline,
+        } => {
+            if backend == "lite" {
+                ensure!(
+                    brief.is_none() && skills.is_none(),
+                    "Lite requires the signed template without --brief or --skills"
+                );
+                (
+                    codecraft::lite_registry::create(
+                        &a.root,
+                        &output,
+                        lite_config,
+                        offline,
+                        &target,
+                        &example,
+                        variant.as_deref(),
+                    )?,
+                    0,
+                )
+            } else {
+                ensure!(
+                    lite_config.is_none() && !offline,
+                    "--lite-config and --offline require --backend lite"
+                );
+                (
+                    project::create(
+                        &Catalog::load(&a.root)?,
+                        &target,
+                        &example,
+                        variant.as_deref(),
+                        &output,
+                        brief.map(|p| read(&p)).transpose()?,
+                        skills.map(|p| read(&p)).transpose()?.unwrap_or(json!([])),
+                    )?,
+                    0,
+                )
+            }
+        }
         Commands::VerifyProject { path } => {
             let v = project::verify(&path)?;
             let code = if v["status"] == "passed" { 0 } else { 1 };
             (v, code)
         }
-        Commands::LockProject { path, toolchain } => (project::relock(&path, None, toolchain)?, 0),
+        Commands::LockProject {
+            path,
+            toolchain,
+            backend,
+        } => {
+            let lock = if backend.as_deref() == Some("lite") {
+                codecraft::lite::bind(&path.canonicalize()?)?
+            } else {
+                project::relock(&path, None, toolchain)?
+            };
+            (lock, 0)
+        }
         Commands::BuildProject { path } => {
             let v = project::build(&path)?;
             let code = code(&v["results"])?;

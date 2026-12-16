@@ -34,6 +34,18 @@ Start with the [shared agent setup guide](docs/development/agent-client-setup.md
 It provides one reusable request for new and existing applications, with optional
 native Skill or project-rule entry. Client experience testing is left to users.
 
+### Start with a signed ESP-IDF Lite example
+
+If you have a trusted matching CLI and a [registry configuration](docs/development/lite-distribution.md#configure-trust) saved as `trust.json`, you can build a listed example without installing ESP-IDF or cloning the repository. For Watcher, check that the list includes `touch_read` before creating the project. Creation fetches the selected template and required SDK archives, reusing verified cached files.
+
+```sh
+codecraft lite registry list --config trust.json --target esp-idf/sensecap-watcher
+codecraft new --backend lite --lite-config trust.json --target esp-idf/sensecap-watcher --example touch_read --output projects/watcher-touch
+codecraft build-project projects/watcher-touch
+```
+
+Lite is experimental and supports edits to the example's existing `main/main.c`. For a variant profile, pass its exact `--variant` to `new`. To contribute a board package, follow the [Lite packaging Skill](skills/codecraft-development-lite-package/SKILL.md). For a Full project, configuration changes or additional sources, follow the steps below.
+
 ### 1. Get the repository and select your board
 
 Have Git and the standalone CodeCraft CLI available. Install the latest stable Release binary after cloning with `sh tools/cli/install.sh` (Windows: `tools/cli/install.ps1`). Use `--from-source` (`-FromSource` on Windows) only for local CLI development. Downloaded binaries require neither Python nor Rust. See [installation and updates](docs/development/rust-cli.md).

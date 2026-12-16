@@ -6,13 +6,13 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-struct Guard(PathBuf);
+pub(crate) struct Guard(PathBuf);
 impl Drop for Guard {
     fn drop(&mut self) {
         let _ = fs::remove_dir(&self.0);
     }
 }
-fn guard(root: &Path, id: &str) -> Result<Guard> {
+pub(crate) fn guard(root: &Path, id: &str) -> Result<Guard> {
     let path = root
         .join(".codecraft/firmware/locks")
         .join(identity(&json!(id)));
@@ -50,6 +50,9 @@ fn source(c: &Catalog, t: &J) -> Result<J> {
     )
 }
 pub fn build(c: &Catalog, t: &J) -> Result<Vec<J>> {
+    build_with_toolchain(c, t, None)
+}
+pub(crate) fn build_with_toolchain(c: &Catalog, t: &J, preflight: Option<&J>) -> Result<Vec<J>> {
     let tid = s(&t["id"])?;
     let _guard = guard(&c.root, tid)?;
     let cases = selection(t)?;
@@ -69,8 +72,11 @@ pub fn build(c: &Catalog, t: &J) -> Result<Vec<J>> {
         .map(|(ex, variant)| source(c, &c.selected(tid, Some(ex), variant.as_deref())?))
         .collect::<Result<Vec<_>>>()?;
     let adapter = platform::adapter(s(&t["platform"])?)?;
-    let tools = adapter.probe(&c.root, t)?;
-    let mut rows = adapter.build(&c.root, t)?;
+    let tools = match preflight {
+        Some(locked) => locked.clone(),
+        None => adapter.probe(&c.root, t)?,
+    };
+    let mut rows = adapter.build_probed(&c.root, t, &tools)?;
     ensure!(
         source(c, t)? == before,
         "Source/lock/CLI changed during build"
@@ -145,7 +151,7 @@ fn choose(
     let selected = t["selected_variant"].as_str().map(str::to_owned);
     Ok((c, t, example, selected))
 }
-fn check(c: &Catalog, t: &J, example: &str, variant: Option<&str>) -> Result<J> {
+pub(crate) fn check(c: &Catalog, t: &J, example: &str, variant: Option<&str>) -> Result<J> {
     if !t["firmware"]["formats"]
         .as_array()
         .is_some_and(|v| v.contains(&json!("bin")))

@@ -1,5 +1,145 @@
 use serde_json::Value;
 use std::{path::PathBuf, process::Command};
+
+#[cfg(unix)]
+#[test]
+fn esp_build_reuses_preflight_and_checks_for_toolchain_drift_after_dispatch() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let bin = temp.path().join("tools");
+    fs::create_dir(&bin).unwrap();
+    let fixture = |name: &str, body: &str| {
+        let path = bin.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    fixture(
+        "idf.py",
+        r#"
+if [ "$1" = --version ]; then
+  echo probe >> "$PROBE_LOG"
+  echo 'ESP-IDF v6.0.2'
+  exit 0
+fi
+enabled=False
+while [ $# -gt 0 ]; do
+  case "$1" in -B) build="$2"; shift ;; --ccache) enabled=True ;; esac
+  shift
+done
+/bin/mkdir -p "$build"
+printf 'CCACHE_ENABLE:UNINITIALIZED=%s\nCCACHE_FOUND:FILEPATH=/fixture/ccache\n' "$enabled" > "$build/CMakeCache.txt"
+if [ -n "$CCACHE_STATSLOG" ]; then
+  printf '%s\n' '# example.c' direct_cache_hit local_storage_hit direct_cache_hit \
+    preprocessed_cache_hit cache_miss direct_cache_miss cache_miss cache_miss \
+    preprocessed_cache_miss cache_miss >> "$CCACHE_STATSLOG"
+fi
+echo '[1/1] Building C object example.c.obj'
+echo dispatched > "$NATIVE_MARKER"
+exit 1"#,
+    );
+    fixture("xtensa-esp-elf-gcc", "echo fixture-compiler");
+    fixture("python", "echo fixture-python");
+    fixture(
+        "git",
+        r#"if [ "$SIMULATE_DRIFT" = 1 ] && [ -f "$NATIVE_MARKER" ]; then echo changed; else echo original; fi"#,
+    );
+    let probes = temp.path().join("probes");
+    let marker = temp.path().join("dispatched");
+    let invoke = |args: &[&str], setting: Option<&str>, drift: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_codecraft"));
+        cmd.current_dir(root())
+            .args(args)
+            .env("PATH", &bin)
+            .env("IDF_PATH", temp.path())
+            .env("PROBE_LOG", &probes)
+            .env("NATIVE_MARKER", &marker)
+            .env("SIMULATE_DRIFT", if drift { "1" } else { "0" })
+            .env_remove("IDF_CCACHE_ENABLE")
+            .env_remove("CCACHE_STATSLOG");
+        if let Some(setting) = setting {
+            cmd.env("IDF_CCACHE_ENABLE", setting);
+        }
+        let output = cmd.output().unwrap();
+        (
+            output.status.success(),
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        )
+    };
+    let app = app.to_str().unwrap();
+    assert!(
+        invoke(
+            &[
+                "new",
+                "--target",
+                "esp-idf/respeaker-lite",
+                "--example",
+                "button_led",
+                "--output",
+                app
+            ],
+            None,
+            false
+        )
+        .0
+    );
+    assert!(invoke(&["lock-project", app, "--toolchain"], None, false).0);
+    for (ccache, setting, auto_enable) in [
+        (false, None, false),
+        (true, None, true),
+        (true, Some("0"), false),
+    ] {
+        if ccache {
+            fixture(
+                "ccache",
+                r#"case "$1" in
+  --version) echo fixture-ccache ;;
+  --get-config) if [ "$2" = stats_log ] && [ -f "$IDF_PATH/custom-stats" ]; then echo custom-stats; fi ;;
+esac"#,
+            );
+        }
+        fs::write(&probes, "").unwrap();
+        let (ok, result) = invoke(&["build-project", app], setting, false);
+        assert!(!ok);
+        assert_eq!(fs::read_to_string(&probes).unwrap().lines().count(), 2);
+        let row = &result["data"]["results"][0];
+        assert_eq!(row["status"], "failed", "{result}");
+        assert_eq!(row["build_metrics"]["logged_compile_steps"], 1);
+        let cache = &row["build_metrics"]["ccache"];
+        assert_eq!(cache["configured"], auto_enable);
+        assert_eq!(cache["hits"].as_u64(), auto_enable.then_some(3));
+        assert_eq!(cache["misses"].as_u64(), auto_enable.then_some(4));
+        assert!(row["duration_ms"].is_number());
+        assert!(result["data"]["timings_ms"]["total"].is_number());
+        assert_eq!(
+            row["command"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|arg| arg == "--ccache"),
+            auto_enable
+        );
+    }
+    fs::write(temp.path().join("custom-stats"), "").unwrap();
+    let (_, result) = invoke(&["build-project", app], None, false);
+    let cache = &result["data"]["results"][0]["build_metrics"]["ccache"];
+    assert_eq!(cache["configured"], true);
+    assert!(cache["hits"].is_null() && cache["misses"].is_null());
+    fs::remove_file(&marker).unwrap();
+    let (ok, result) = invoke(&["build-project", app], None, true);
+    assert!(!ok);
+    assert!(
+        result
+            .to_string()
+            .contains("Toolchain changed during build"),
+        "{result}"
+    );
+    assert_eq!(
+        codecraft::util::read(&std::path::Path::new(app).join(".codecraft/build-receipt.json"))
+            .unwrap()["status"],
+        "not_run"
+    );
+}
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")

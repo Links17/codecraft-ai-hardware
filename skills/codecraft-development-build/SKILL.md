@@ -1,6 +1,6 @@
 ---
 name: codecraft-development-build
-description: Build native firmware and run checks without flashing or publishing.
+description: Build native firmware with the locked ESP-IDF Lite or Full toolchain and run checks without flashing or publishing.
 ---
 
 # Build
@@ -17,6 +17,21 @@ and use `codecraft build-project .` after reviewing and explicitly locking
 intended application/toolchain changes. Do not run repository-wide static or
 reference Target validation for ordinary application edits.
 
+Check `resolved_toolchain.backend` in codecraft.lock. For
+[ESP-IDF Lite](../../docs/development/application-workflow.md#esp-idf-lite),
+use the matching trusted CLI and installed project tools offline. A signed
+template is ready for `codecraft verify-project .` and `codecraft build-project .`
+without SDK activation. Review edits to the existing `main/main.c` and run
+`codecraft lock-project .` before rebuilding. Check the exit code,
+`data.backend`, `data.results[0].status`, `data.bin` and `data.image.sha256`.
+Report cache reuse separately from a fresh compile. Lite produces an application
+BIN and invalidates prior Full build receipts.
+
+Other source changes and factory images need Full. Explain the reason before
+switching. For an explicit switch, activate the matching ESP-IDF environment,
+review the inputs, run `codecraft lock-project . --toolchain --backend full`
+and build again. Never silently fall back after a Lite failure.
+
 For reference repository contributions, apply the [root validation policy](../../AGENTS.md).
 Use this workflow for requested builds or changes affecting firmware/native build
 inputs or behavior. Otherwise use static/host checks without native builds or
@@ -31,9 +46,11 @@ before retrying.
 Commands use `codecraft <command>` from the selected repository or application root.
 Read that workspace's AGENTS.md before acting.
 
-In a generated application, use `codecraft build-project .`; explicitly accept reviewed application/toolchain changes with `codecraft lock-project .`. Do not use reference-Target validation to bypass an application's lock.
+For Full projects use `codecraft lock-project .` for reviewed source-only edits.
+Add `--toolchain` for the initial selection or a reviewed change of environment.
+Never bypass an application's lock with reference validation.
 
-For requested factory image delivery, keep the native toolchain activated and
+For requested factory image delivery, keep the Full native toolchain activated and
 use `firmware plan --project <application> --output <new-plan.json>`,
 `firmware merge --plan <plan.json> --output <new-release-directory>`, then
 `firmware verify <release-directory>`. Reference builds select --target,

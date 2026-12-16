@@ -34,6 +34,18 @@ CodeCraft AI Hardware 汇集设备知识、原生板级支持包（BSP）、示�
 指南提供适用于新应用和已有项目的统一请求模板，也可通过客户端的原生 Skill
 或项目规则进入同一工作流。客户端体验测试留给用户。
 
+### 使用签名的 ESP-IDF Lite 示例快速开始
+
+如果已有匹配的可信 CLI，并将[可信源配置](docs/development/lite-distribution.md#configure-trust)保存为 `trust.json`，即可直接构建列表中的示例，无需安装 ESP-IDF 或克隆仓库。以 Watcher 为例，先确认列表中有 `touch_read`，再创建项目。创建时仅获取选中的模板和所需 SDK 归档，已校验的缓存文件会直接复用。
+
+```sh
+codecraft lite registry list --config trust.json --target esp-idf/sensecap-watcher
+codecraft new --backend lite --lite-config trust.json --target esp-idf/sensecap-watcher --example touch_read --output projects/watcher-touch
+codecraft build-project projects/watcher-touch
+```
+
+Lite 目前处于实验阶段，支持修改示例已有的 `main/main.c`。如果所选配置包含硬件变体，请在 `new` 时传入精确的 `--variant`。贡献设备包请参阅 [Lite 打包 Skill](skills/codecraft-development-lite-package/SKILL.md)。使用 Full、修改配置或新增源码文件时，请按下面的步骤操作。
+
 ### 1. 获取仓库并选择板卡
 
 准备 Git 和独立的 CodeCraft CLI。克隆后用 `sh tools/cli/install.sh` 安装最新正式版 Release 二进制（Windows：`tools/cli/install.ps1`）。仅在本地开发 CLI 时使用 `--from-source`（Windows：`-FromSource`）。下载的二进制无需 Python 或 Rust。参见[安装与更新策略](docs/development/rust-cli.md)。

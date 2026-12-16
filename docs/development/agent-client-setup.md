@@ -1,17 +1,25 @@
 # Use CodeCraft with a coding agent
 
-Codex, Claude Code, Cursor, ZCode, WorkBuddy, Muse and other general-purpose agents
+Codex, Claude Code, Pi, Cursor, ZCode, WorkBuddy, Muse and other general-purpose agents
 use the same CodeCraft development Skills, project files and CLI workflow.
 Choose an entry method your client provides. There is no client-specific build
 implementation, mandatory plugin, MCP server or subagent arrangement.
+
+For ESP-IDF builds, use the JSON result to inspect each native status, timing,
+cache counter and log path. A failure before native dispatch can return
+`error.type` and `error.message`. The field meanings and cache controls travel with
+exported applications in the [portable build guide](application-workflow.md#esp-idf-incremental-builds-and-agent-diagnostics).
 
 Client experience testing is left to users. This guide supplies common entry
 instructions rather than a client certification matrix.
 
 ## Prepare the workspace
 
-For a new application, open a CodeCraft reference checkout containing the board
-catalog. For an existing exported application, open that application's root.
+For a Full application, open a CodeCraft reference checkout containing the
+board catalog. For a signed ESP-IDF Lite template, use the exact trusted CLI
+and [registry configuration](lite-distribution.md#create-an-application).
+Select the target, example and any required variant before creation. The
+signed template does not require a checkout or local IDF installation. For an existing exported application, open that application's root.
 Use [CLI installation](rust-cli.md) if CodeCraft is missing; the default installer
 selects the latest formal Release, while an explicit version remains available.
 Native SDKs are needed when preparing a build, not just to discuss an application.
