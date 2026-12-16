@@ -19,10 +19,11 @@ clarify the location before writes. Do not scan unrelated personal directories.
 - A reference checkout has the device/platform catalog and development Skills.
   Read its AGENTS.md, discover a Target if needed, and create a private application
   when the request is application development rather than a contribution.
-- For a new application, use the reference checkout for catalog discovery and
-  Full exports. A [signed Lite template](#esp-idf-lite) can create the workspace
-  directly with a trusted CLI and configuration. In either case choose a new
-  directory outside installed Skills.
+- For a new application, follow the reference AGENTS.md first-run instructions
+  before choosing tools. A verified Lite kit contains its own CLI and example
+  workspaces. A [signed Lite template](#esp-idf-lite) can also create a workspace
+  directly with a trusted CLI and configuration. Use a new directory outside
+  installed Skills. Use the reference checkout for Full exports.
 
 For an installed Skill, a link such as ../../docs/development/application-workflow.md
 means the corresponding document under the selected workspace. Read the matching
@@ -89,14 +90,27 @@ registry or client. Original import provenance remains immutable.
 
 ## ESP-IDF Lite
 
-For a new ESP-IDF application, check for a matching Lite profile when the
-user requests Lite or has configured a trusted source and the task fits.
-Use that profile automatically on an exact match. Respect an explicit Full
+For a new ESP-IDF application, check the scope before installing tools.
+Respect the user's chosen source. If the trusted reference checkout offers a
+pinned Release kit for this host and no other source was selected, prefer
+that kit automatically on an exact match. Respect an explicit Full
 choice and keep an existing project's locked backend. Lite compiles just
 the selected example's existing `main/main.c` against the captured headers
 and libraries. Choose Full for a custom `--brief` or `--skills`,
 additional files, C++, BSP, dependency, configuration or partition changes,
 and factory images. Report any conflict with an explicit Lite request.
+
+### Use a verified offline kit
+
+Follow the reference checkout's first-run instructions for the release URL
+and pinned hashes. Use the verified bundled CLI for every command. With a
+trusted catalog digest, `codecraft lite kit list --kit <directory> --sha256 <pin>`
+checks the host and lists profiles. Match the Target, example and variant
+in `data.profiles`. A Release ZIP does not require a signed registry.
+For planning or setup alone, stop before `lite kit start`. For a requested
+build, use `codecraft lite kit start --kit <directory> --sha256 <pin> --profile <id>`.
+Open `examples/<id>` under the kit and follow [Build and switch](#build-and-switch).
+Do not run `new` over an exported application.
 
 ### Select a signed template
 
@@ -108,9 +122,9 @@ comes from the user or `CODECRAFT_LITE_CONFIG`. The JSON file contains
 `public_key` (64 lowercase hex characters), `channel` and a positive
 `min_generation`. Keep credentials out. Use only a publisher trusted to
 supply executable tools. Never infer a registry URL or trust a key supplied
-by the download. Without configuration, skip registry access. Default to Full
-unless the user requested Lite. In that case report the missing input and
-offer Full or an independently verified local kit.
+by the download. Without configuration, skip registry access. Check the
+independent kit route above before selecting Full. If the user requested
+Lite and no trusted source is available, report the missing input.
 
 Use the same configuration for listing and creation. These examples use
 placeholders for the trusted file, exact case and new output directory.

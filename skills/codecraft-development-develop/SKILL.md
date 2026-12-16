@@ -36,12 +36,21 @@ all boards or every workflow. A context result is not hardware verification.
 
 ## Choose the backend before creation
 
-For a new ESP-IDF application, use [Lite](../../docs/development/application-workflow.md#esp-idf-lite)
-when requested or when a trusted configuration is available and the task fits
-a listed profile. Honor an explicit Full choice. Lite permits changes only to
+For a new ESP-IDF application, follow the reference AGENTS.md first-run
+instructions before installing tools. Honor an explicit Full choice.
+Prefer [Lite](../../docs/development/application-workflow.md#esp-idf-lite)
+when the host, requested functionality and profile match a trusted kit or
+configured source. Lite permits changes only to
 the selected example's existing `main/main.c`. Use Full for custom briefs,
 Skill selections, extra files, new dependencies, BSP or configuration changes
 and factory images. Keep an existing application's locked backend.
+
+For a plan-first request, present the plan before implementation or a build.
+For the reference checkout's pinned preview, use the
+[offline kit workflow](../../docs/development/application-workflow.md#use-a-verified-offline-kit)
+with setup. It needs no preinstalled CLI or registry configuration.
+
+For a signed registry template, follow these steps.
 
 1. Check the trusted CLI's `codecraft lite registry --help` and `codecraft new --help`.
    Use the supplied trust file or the path in `CODECRAFT_LITE_CONFIG`.

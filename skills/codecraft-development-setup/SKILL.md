@@ -15,7 +15,13 @@ continue independent work that does not depend on it.
 
 ## ESP-IDF Lite
 
-For new single-file ESP-IDF projects, follow the
+For new ESP-IDF projects, check the reference AGENTS.md first-run instructions
+before installing a global CLI or Full SDK. For an eligible pinned Release kit,
+download and verify it as directed there. Use its bundled executable and the
+[offline kit workflow](../../docs/development/application-workflow.md#use-a-verified-offline-kit).
+Only list profiles for setup or planning. The first start compiles.
+
+For a configured registry, follow the
 [signed template workflow](../../docs/development/application-workflow.md#esp-idf-lite)
 when requested or appropriate. Reuse the user's trust file or
 `CODECRAFT_LITE_CONFIG`. Without trusted configuration, skip registry access.
@@ -29,11 +35,8 @@ on registry commands and Lite creation when limited to that cache.
 verify the project and proceed to the build workflow. Skip Full SDK setup
 and `doctor`. Do not refresh the toolchain lock or fetch again for edits.
 
-For a supplied offline kit, use a writable copy, the trusted CLI and an
-independently obtained SHA-256 digest of `kit.json`. Run
-`codecraft lite kit list --kit <copy> --sha256 <pin>`. For a requested build,
-`codecraft lite kit start --kit <copy> --sha256 <pin> --profile <listed-id>`
-installs and builds that profile. Neither command needs a registry.
+For a supplied offline kit, use the same kit workflow with a writable copy,
+a trusted CLI and an independently obtained SHA-256 digest of `kit.json`.
 
 For a supplied local archive and matching existing export, plan with
 `codecraft setup --backend lite --plan --archive <file> --sha256 <trusted-pin>`.

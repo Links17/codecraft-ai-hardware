@@ -27,6 +27,9 @@ check eligibility and availability separately.
 - In a reference checkout, `codecraft lite candidates` with optional
   `--target <id>` reports potential build profiles from the local catalog.
   It establishes neither package availability nor hardware verification.
+- For the reference checkout's pinned preview or a supplied offline kit,
+  use the [verified kit catalog](../../docs/development/application-workflow.md#use-a-verified-offline-kit).
+  Match the exact Target, example and variant without starting a build.
 - For a requested or suitable Lite application with a user-provided trust file
   or `CODECRAFT_LITE_CONFIG`, run `codecraft lite registry list --config <file>`
   with the trusted CLI. Optionally filter by `--target <id>`. Add `--offline`

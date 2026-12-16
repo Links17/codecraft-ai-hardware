@@ -8,6 +8,24 @@ CodeCraft AI Hardware 汇集设备知识、原生板级支持包（BSP）、示�
 
 [选择示例](#选择一个起点) · [快速开始](#快速开始) · [设备目录](devices/AGENTS.md) · [Agent Skills](skills/README.zh_CN.md) · [文档](docs/README.zh_CN.md) · [English](README.md)
 
+## 从一块板和一个想法开始
+
+把仓库链接、设备和想法告诉编程 Agent。内测时请保留链接中的分支路径。例如，可以直接发送以下请求。
+
+```text
+请下载 https://github.com/Links17/codecraft-ai-hardware/tree/feat/v0.5/upstream-cli-release 中的开发资源。
+阅读 README.md 和 AGENTS.md，自行准备开发环境并安装所需技能。
+我使用的是 SenseCAP Watcher，想做一个桌面天气展示。
+在执行前，请结合硬件能力帮我完善需求计划。
+将应用项目纳入 Git 版本管理，使用功能分支开发。
+```
+
+**Agent** 必须先读 [AGENTS.md](AGENTS.md)，在安装 CLI 或 SDK 前执行
+[首次使用指引](docs/development/agent-client-setup.md#first-run-from-a-repository-link)。
+在 Apple 芯片的 Mac 上，如果有匹配的 ESP32-S3 示例，Agent 可以自行下载并校验
+[65.25 MB 的 Mac 内测包](https://github.com/Links17/codecraft-ai-hardware/releases/tag/lite-macos-arm64-preview.1)。
+包内含 CLI，无需配置下载源。天气界面原型与联网获取实时天气的需求不同，应先明确数据来源再选择构建环境。
+
 ## 你可以做什么
 
 - **先了解板卡。** 修改固件前，找到设备参考资料、原生接口、工具链要求和已知限制。
@@ -34,7 +52,7 @@ CodeCraft AI Hardware 汇集设备知识、原生板级支持包（BSP）、示�
 指南提供适用于新应用和已有项目的统一请求模板，也可通过客户端的原生 Skill
 或项目规则进入同一工作流。客户端体验测试留给用户。
 
-### 使用签名的 ESP-IDF Lite 示例快速开始
+### 可选的 ESP-IDF Lite 签名源
 
 如果已有匹配的可信 CLI，并将[可信源配置](docs/development/lite-distribution.md#configure-trust)保存为 `trust.json`，即可直接构建列表中的示例，无需安装 ESP-IDF 或克隆仓库。以 Watcher 为例，先确认列表中有 `touch_read`，再创建项目。创建时仅获取选中的模板和所需 SDK 归档，已校验的缓存文件会直接复用。
 
@@ -46,7 +64,7 @@ codecraft build-project projects/watcher-touch
 
 Lite 目前处于实验阶段，支持修改示例已有的 `main/main.c`。如果所选配置包含硬件变体，请在 `new` 时传入精确的 `--variant`。贡献设备包请参阅 [Lite 打包 Skill](skills/codecraft-development-lite-package/SKILL.md)。使用 Full、修改配置或新增源码文件时，请按下面的步骤操作。
 
-### 1. 获取仓库并选择板卡
+### 1. 使用 Full 开发时获取仓库并选择板卡
 
 准备 Git 和独立的 CodeCraft CLI。克隆后用 `sh tools/cli/install.sh` 安装最新正式版 Release 二进制（Windows：`tools/cli/install.ps1`）。仅在本地开发 CLI 时使用 `--from-source`（Windows：`-FromSource`）。下载的二进制无需 Python 或 Rust。参见[安装与更新策略](docs/development/rust-cli.md)。
 

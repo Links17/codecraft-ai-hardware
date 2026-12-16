@@ -8,6 +8,27 @@ CodeCraft AI Hardware brings together device knowledge, native board support pac
 
 [Choose an example](#choose-a-starting-example) · [Quick start](#quick-start) · [Devices](devices/AGENTS.md) · [Agent Skills](skills/README.md) · [Documentation](docs/README.md) · [简体中文](README.zh_CN.md)
 
+## Start with a board and an idea
+
+Give your coding agent the repository link, board and goal. For this preview,
+keep the branch in the URL. For example, send the following request.
+
+```text
+Get the resources from https://github.com/Links17/codecraft-ai-hardware/tree/feat/v0.5/upstream-cli-release
+Read README.md and AGENTS.md, prepare the environment and install the required Skills.
+I have a SenseCAP Watcher and want a desktop weather display.
+Help me refine the requirements against the hardware before implementation.
+Track the application in Git and use a feature branch.
+```
+
+**Agents** must read [AGENTS.md](AGENTS.md) and follow the
+[first-run guide](docs/development/agent-client-setup.md#first-run-from-a-repository-link)
+before installing a CLI or SDK. On Apple Silicon, the agent can download and
+verify the [65.25 MB Mac preview](https://github.com/Links17/codecraft-ai-hardware/releases/tag/lite-macos-arm64-preview.1)
+for a matching ESP32-S3 example. It includes the CLI and needs no registry
+configuration. A display prototype and live weather retrieval have different
+requirements. Plan the data source before choosing the build environment.
+
 ## What you can do
 
 - **Start with board context.** Find device references, native interfaces, toolchain requirements and known limitations before changing firmware.
@@ -34,7 +55,7 @@ Start with the [shared agent setup guide](docs/development/agent-client-setup.md
 It provides one reusable request for new and existing applications, with optional
 native Skill or project-rule entry. Client experience testing is left to users.
 
-### Start with a signed ESP-IDF Lite example
+### Optional signed ESP-IDF Lite registry
 
 If you have a trusted matching CLI and a [registry configuration](docs/development/lite-distribution.md#configure-trust) saved as `trust.json`, you can build a listed example without installing ESP-IDF or cloning the repository. For Watcher, check that the list includes `touch_read` before creating the project. Creation fetches the selected template and required SDK archives, reusing verified cached files.
 
@@ -46,7 +67,7 @@ codecraft build-project projects/watcher-touch
 
 Lite is experimental and supports edits to the example's existing `main/main.c`. For a variant profile, pass its exact `--variant` to `new`. To contribute a board package, follow the [Lite packaging Skill](skills/codecraft-development-lite-package/SKILL.md). For a Full project, configuration changes or additional sources, follow the steps below.
 
-### 1. Get the repository and select your board
+### 1. Get the repository and select your board for Full development
 
 Have Git and the standalone CodeCraft CLI available. Install the latest stable Release binary after cloning with `sh tools/cli/install.sh` (Windows: `tools/cli/install.ps1`). Use `--from-source` (`-FromSource` on Windows) only for local CLI development. Downloaded binaries require neither Python nor Rust. See [installation and updates](docs/development/rust-cli.md).
 

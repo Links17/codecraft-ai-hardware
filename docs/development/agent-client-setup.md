@@ -13,6 +13,144 @@ exported applications in the [portable build guide](application-workflow.md#esp-
 Client experience testing is left to users. This guide supplies common entry
 instructions rather than a client certification matrix.
 
+## First run from a repository link
+
+The agent performs these steps. The user can give just a repository URL, a
+board and a goal. Preserve the requested owner and the entire branch name,
+including slashes. For this preview, a GitHub URL ending in
+`/tree/feat/v0.5/upstream-cli-release` selects the following checkout.
+Reuse a matching checkout if present. Otherwise clone into a new directory.
+
+```sh
+git clone --single-branch --branch feat/v0.5/upstream-cli-release https://github.com/Links17/codecraft-ai-hardware.git
+cd codecraft-ai-hardware
+git status --short --branch
+```
+
+1. Read [README.md](../../README.md) and [AGENTS.md](../../AGENTS.md) in
+   that checkout. Ensure the five required Skills are available as described
+   [below](#prepare-the-workspace). Use the workspace's guidance even when a
+   client has an older installed Skill. Preserve existing applications and
+   their locks. Only select an environment for a new application.
+2. Identify the device and software stack from [the catalog](../../devices/AGENTS.md).
+   Read the selected Device, Target and example requirements. Use an available
+   compatible CLI for discovery and context. When there is no CLI yet, start
+   from the files, then run discovery and context with the selected CLI.
+3. If the user wants a plan first, cover the proposed result, implementation
+   options, missing facts and acceptance checks. Ask only questions that affect
+   the plan. For a planning-only request, stop here. If setup was also requested,
+   prepare the applicable tools below. Present the plan before implementation.
+   Never treat a setup request as permission to build, write a device or push.
+
+For a **Watcher desktop weather display**, establish the location, weather
+source, update interval and offline behavior. Check the
+[display example](../../devices/sensecap-watcher/targets/examples/display_color_bars/main/CMakeLists.txt)
+and [BSP selection](../../devices/sensecap-watcher/targets/examples/display_color_bars/bsp.cmake).
+An interface prototype using clearly labeled sample data can start with
+`display_color_bars`. Live weather requires a data path. Do not promise Wi-Fi,
+HTTPS or JSON support from a display profile or substitute simulated readings
+for requested live data. If extra dependencies are needed, explain the Full
+route before a large installation. Leave unresolved requirements open.
+
+### Select the environment
+
+- Keep an existing application's backend. Honor explicit choices, a supplied
+  trusted kit or a [configured signed source](lite-distribution.md#create-an-application).
+  Respect offline restrictions. Never retry a failed trust check via another source.
+- For a new ESP-IDF ESP32-S3 application on macOS arm64 that fits an existing
+  example's captured headers, libraries and single `main/main.c`, use the
+  [pinned kit](#prepare-the-mac-preview) when setup is requested. No Lite
+  keyword, global CLI, Rust, IDF installation or `trust.json` is needed.
+  This route downloads one multi-device ZIP and installs only the selected
+  profile on first build.
+- If the host, Target or scope does not fit, report the reason. Follow the
+  [normal workflow](application-workflow.md#esp-idf-lite) for an appropriate
+  alternative. Preserve a requested Lite selection and any explicit Full
+  choice. Other stacks use their own platform guidance.
+
+### Prepare the Mac preview
+
+Use this procedure only with a trusted copy of these instructions and the
+[Links17 preview](https://github.com/Links17/codecraft-ai-hardware/releases/tag/lite-macos-arm64-preview.1).
+It uses a fixed download URL and independent pins from this checkout. The
+preview CLI has an ad hoc signature and no Apple notarization. Stop on a
+security prompt, download failure or digest mismatch. Report the failed step
+and keep system protections enabled.
+
+Run from the reference root. For a cached ZIP, set `ARCHIVE` to its absolute
+path to skip the transfer. When offline, never enter the download branch.
+Stop if the local archive is missing. This block prepares a fresh workspace
+and lists profiles without compiling or modifying the reference checkout.
+
+```sh
+(
+  set -eu
+  test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64 || exit 1
+  umask 077
+  WORK="$(mktemp -d "$HOME/CodeCraft-Lite.XXXXXX")"
+  cd "$WORK"
+  if test -n "${ARCHIVE:-}"; then
+    cp "$ARCHIVE" kit.zip
+  else
+    curl -q --fail --location --proto '=https' --proto-redir '=https' --output kit.zip \
+      https://github.com/Links17/codecraft-ai-hardware/releases/download/lite-macos-arm64-preview.1/CodeCraft-Lite-macOS-arm64.zip
+  fi
+  printf '%s  %s\n' 8bef3c29878442567d343b13df12f45d52ece6bf0b2bbc7a5be537a3267f3e6d kit.zip | shasum -a 256 -c -
+  unzip -q kit.zip -d kit
+  cd kit
+  PIN=aaddf86d4d83a05cb49f2e6b45802172621b0b1f1a5d40c88e38d6873138d80c
+  printf '%s  %s\n' 716bd27f553ed661c53ecbbf9a5b191e6468db3d35107f08675c996f6b8d85e3 codecraft "$PIN" kit.json | shasum -a 256 -c -
+  printf 'KIT=%s\nPIN=%s\n' "$PWD" "$PIN"
+  ./codecraft lite kit list --kit . --sha256 "$PIN"
+)
+```
+
+Set `KIT` and `PIN` to the printed values in the agent's shell. Use the
+bundled CLI by absolute path from the reference root. For example, inspect
+Watcher without building anything.
+
+```sh
+"$KIT/codecraft" discover --platform esp-idf
+"$KIT/codecraft" context --target esp-idf/sensecap-watcher --example display_color_bars --task ideate
+```
+
+Match the Target, example and variant exactly in `data.profiles`. Read the
+selected export's own AGENTS.md and bindings before relying on the pinned
+snapshot. Report any mismatch with the requested capabilities. **Stop here
+for a plan-first request.** The next command installs the profile and compiles.
+
+### Implement the selected application
+
+When implementation and a build are in scope, use the actual profile ID.
+The following example assumes the Watcher display prototype was selected.
+
+```sh
+PROFILE=sensecap-watcher--display_color_bars
+APP="$KIT/examples/$PROFILE"
+"$KIT/codecraft" lite kit start --kit "$KIT" --sha256 "$PIN" --profile "$PROFILE"
+"$KIT/codecraft" verify-project "$APP"
+```
+
+Check `data.backend` is `lite`, the profile matches and the build status is
+`passed`. Keep the complete kit for recovery. For Git tracking, use the
+application directory as its own repository. Inspect existing Git state and
+ignore rules first. When requested, initialize version control in a fresh
+application, record the reviewed baseline and branch before editing. Keep
+the SDK, binaries, credentials and neighboring examples out of commits.
+Do not change the reference branch or publish the application.
+
+Modify only the existing `main/main.c` in the selected application example.
+Review the diff, then relock and rebuild with the same executable.
+
+```sh
+"$KIT/codecraft" lock-project "$APP"
+"$KIT/codecraft" build-project "$APP"
+```
+
+Report the workspace, backend, actual build result and remaining limits.
+For subsequent requests reopen `$APP` and use its existing lock. See the
+[kit procedure](watcher-lite.md#start-from-an-offline-kit) for more examples.
+
 ## Prepare the workspace
 
 For a Full application, open a CodeCraft reference checkout containing the
@@ -20,7 +158,7 @@ board catalog. For a signed ESP-IDF Lite template, use the exact trusted CLI
 and [registry configuration](lite-distribution.md#create-an-application).
 Select the target, example and any required variant before creation. The
 signed template does not require a checkout or local IDF installation. For an existing exported application, open that application's root.
-Use [CLI installation](rust-cli.md) if CodeCraft is missing; the default installer
+For Full, use [CLI installation](rust-cli.md) if CodeCraft is missing. The default installer
 selects the latest formal Release, while an explicit version remains available.
 Native SDKs are needed when preparing a build, not just to discuss an application.
 

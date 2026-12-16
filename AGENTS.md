@@ -79,6 +79,25 @@ listing or README claim.
    Unchanged firmware and native build inputs do not require compilation or
    native toolchain setup.
 
+#### First application from a repository link
+
+For a new application, read the root [README](README.md) and follow the
+[first-run guide](docs/development/agent-client-setup.md#first-run-from-a-repository-link)
+**before** installing the stable CLI, Rust or an SDK. Keep the repository and
+branch the user supplied. A board and a goal are sufficient to start. Do not
+require the user to name a backend, package, example or Skill.
+
+- When the user asks for a plan first, use the ideate workflow. Separate
+  authorized environment preparation from implementation. Present the plan
+  before creating an application, changing Git state or running a build.
+- For a matching new ESP32-S3 application on macOS arm64, prefer the pinned
+  Release kit in the guide when preparing the environment. Verify it and use
+  its bundled CLI for discovery and context. No registry or Full SDK is needed.
+  Respect explicit choices, configured trusted sources, offline restrictions
+  and existing project locks. Never silently install Full after a Lite failure.
+- For requested application version control, scope Git to the private application.
+  Keep the reference checkout and downloaded kit out of application commits.
+
 Before AI-assisted development, all five skills MUST be installed and available:
 `codecraft-development-develop`, `codecraft-development-setup`, `codecraft-development-build`,
 `codecraft-development-device-test`, and `codecraft-development-debug`. Maintained sources are in
