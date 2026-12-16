@@ -9,7 +9,7 @@ platforms/. Read [Skill rules](AGENTS.md) and [contract ownership](../docs/archi
 | Category | Package names | Purpose |
 | --- | --- | --- |
 | Development workflows | `codecraft-development-*` | Discover, develop, configure, build, debug and validate hardware applications |
-| Cloud capabilities | `codecraft-capabilities-*` | ASR, TTS, text generation and image generation through the CodeCraft Device API |
+| Cloud capabilities | `codecraft-capabilities-*` | ASR, TTS, text generation, image generation, MQTT connection planning, and OTA |
 
 Each Skill is a direct child directory with its own SKILL.md. Copy one complete
 Skill directory to install it. Repository tooling lives in
@@ -43,6 +43,19 @@ Reference generation and reviewed package inventories live in repository tools,
 outside the installed Skill. See [SDK maintenance](../docs/development/recamera-sdk-maintenance.md)
 and the [optimization TODOs](../docs/development/recamera-sdk-todo.md).
 
+## reCamera 2002 C++ development
+
+Use [codecraft-development-recamera-2002-cpp](codecraft-development-recamera-2002-cpp/SKILL.md)
+for reCamera 2002 / SG200X C/C++ demos: workspace scaffolding, `.cvimodel`
+conversion, SDK-free cross-compilation, host smoke tests, deterministic
+packaging, authorized SSH deployment and evidence, and the optional host-side
+live viewer. Copy the whole Skill directory for independent use. It does not
+register a native Target or establish board support. Device writes, service
+stops and installation remain separately authorized operations. See its
+[provenance](codecraft-development-recamera-2002-cpp/references/provenance.md).
+Package inventory and the immutable import record live in repository tools,
+outside the installed Skill.
+
 ## External SenseCraft CLI
 
 Use the official Skill bundled with @seeed-studio/sensecraft-cli for platform
@@ -59,25 +72,32 @@ not require it, and installation never authorizes a platform operation.
 | [codecraft-capabilities-asr](codecraft-capabilities-asr/SKILL.md) | WAV transcription, realtime ASR/STT, status and recovery |
 | [codecraft-capabilities-tts](codecraft-capabilities-tts/SKILL.md) | WAV synthesis and optional archival |
 | [codecraft-capabilities-image-generation](codecraft-capabilities-image-generation/SKILL.md) | Configurable image dimensions and optional archival |
+| [codecraft-capabilities-mqtt](codecraft-capabilities-mqtt/SKILL.md) | Local MQTT client identity and topic planning |
+| [codecraft-capabilities-ota](codecraft-capabilities-ota/SKILL.md) | Community firmware owners: query and publish OTA releases, rollout and upgrade events; device update checks |
 
-Each package contains contract.json, SKILL.md, public API/onboarding/native
+The OTA package is an owner-operated tool with no contract.json: it authenticates with the owner's SenseCraft access token (not a DeviceKey) and each of its write operations requires `--confirm`. Inference packages contain contract.json, SKILL.md, public API/onboarding/native
 integration references, a portable C authentication header, Agent metadata and
-package-local scripts. Copy the complete directory for independent use. MCU/Linux
-integration uses the device networking stack; Python and SenseCraft CLI are
-workstation tools, not firmware dependencies. Optional helpers use Python 3.10+;
+package-local scripts. The MQTT package plans a client identity and topic locally.
+It does not open a broker connection. Organization ID, device EUI, `device_key`,
+and Access Key commands are documented by
+[sensecraft-cli](https://github.com/Seeed-Solution/sensecraft-cli); this
+repository does not copy those commands. Copy the complete directory for
+independent use. Inference integration uses the device networking stack; Python
+and SenseCraft CLI are workstation tools, not firmware dependencies. Optional helpers use Python 3.10+;
 realtime streaming needs websockets==15.0.1, and image decoding needs Python
 3.11+ with Pillow==13.0.0. Follow each package's environment setup. No hardware
 catalog, sibling package or repository CLI is required. Read its contract and API reference for exact limits,
 defaults, billing declarations and unknowns; the [generated inventory](../docs/skill-inventory.json)
 provides IDs, operations and separate versions.
 
-Each package's onboarding reference explains API-origin lookup, EUI/DeviceKey
+Each inference package's onboarding reference explains API-origin lookup, EUI/DeviceKey
 retrieval, private import and access checking; see the
 [LLM onboarding reference](codecraft-capabilities-llm/references/onboarding.md) for the common
-flow. Reuse existing configuration. The documented CLI release does not export a
-CodeCraft Device API origin; its platform gateway alone does not establish that
-service mapping. Missing-origin work must preserve existing credentials and
-must not block independent local import or configured CLI provisioning.
+flow. Reuse existing configuration. Production Device API origin is
+`https://api-gateway.seeed.cc`; test is `https://test-api-gateway.seeed.cc`.
+The CLI does not export that origin. After login, fetch the EUI and DeviceKey
+with the CLI; do not ask the user to paste them. A missing origin must not block
+local credential import, and missing credentials must not block application code.
 
 Before an authorized API task, confirm network/TLS, privacy and credential-reference
 availability. Set CODECRAFT_API_ORIGIN and CODECRAFT_DEVICE_FILE according to the
