@@ -1,10 +1,39 @@
-//! Relocatable C compiler and C++ link driver for ESP-IDF v6.0.2.
+//! Relocatable C compiler, optional C++ frontend and C++ link driver for ESP-IDF v6.0.2.
 //! The pinned Xtensa distribution comes from that release's tools/tools.json.
 //! Keep the upstream notices. Staging is local only. Distribution also needs
 //! a reviewed source offer for the tools covered by the GPL.
 use anyhow::{ensure, Context, Result};
 use std::{env::consts::EXE_SUFFIX, fs, path::Path};
 use walkdir::WalkDir;
+
+const CC1PLUS: &str = "libexec/gcc/xtensa-esp-elf/15.2.0/cc1plus";
+const CXX_INCLUDE: &str = "xtensa-esp-elf/include/c++/15.2.0";
+
+/// Capture is the only place where an environment variable selects tools.
+/// At replay time the pinned, verified package determines language support.
+fn capture_cxx() -> Result<bool> {
+    match std::env::var("CODECRAFT_LITE_CXX") {
+        Ok(value) if value == "1" => Ok(true),
+        Ok(value) if value == "0" => Ok(false),
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => anyhow::bail!("Expected CODECRAFT_LITE_CXX=0 or 1"),
+    }
+}
+
+pub(super) fn has_cxx(package: &Path) -> bool {
+    let compiler = package.join("compiler");
+    [
+        format!("{CC1PLUS}{EXE_SUFFIX}"),
+        format!("{CXX_INCLUDE}/array"),
+    ]
+    .iter()
+    .all(|path| {
+        compiler
+            .join(path)
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file())
+    })
+}
 
 /// Stage into a private directory owned by the caller's package transaction.
 /// Only the ESP32-S3, non-LTO, -fno-rtti link profile is supported.
@@ -35,6 +64,10 @@ pub fn stage(gcc: &Path, dest: &Path) -> Result<()> {
     // The S3 wrappers inject -mdynconfig and invoke the generic tools.
     // GCC locates its own assembler and linker under the target triple.
     let copy = |name: &str| copy_file(root, dest, Path::new(name));
+    let cxx = capture_cxx()?;
+    if cxx {
+        copy(&format!("{CC1PLUS}{EXE_SUFFIX}"))?;
+    }
     for tool in ["gcc", "g++", "ar", "ranlib", "nm"] {
         for prefix in ["xtensa-esp-elf", "xtensa-esp32s3-elf"] {
             copy(&format!("bin/{prefix}-{tool}{EXE_SUFFIX}"))?;
@@ -88,8 +121,9 @@ pub fn stage(gcc: &Path, dest: &Path) -> Result<()> {
         }
     }
 
-    // The picolibc specs add this target-specific C++ include directory
-    // even when compiling C. The ordinary C++ frontend is outside the profile.
+    // The picolibc specs add the target-specific C++ include directory
+    // even when compiling C. G++ also searches the generic libstdc++ tree.
+    let cxx_target = root.join(CXX_INCLUDE).join("xtensa-esp-elf");
     for tree in [
         "share/licenses",
         "lib/gcc/xtensa-esp-elf/15.2.0/include",
@@ -97,11 +131,18 @@ pub fn stage(gcc: &Path, dest: &Path) -> Result<()> {
         "xtensa-esp-elf/include",
         "picolibc/include",
         "picolibc/xtensa-esp-elf/include/c++/15.2.0/xtensa-esp-elf/esp32s3",
-    ] {
+    ]
+    .into_iter()
+    .chain(cxx.then_some(CXX_INCLUDE))
+    {
         for entry in WalkDir::new(root.join(tree))
             .follow_root_links(false)
             .into_iter()
-            .filter_entry(|e| e.file_name() != "c++")
+            .filter_entry(|e| {
+                e.file_name() != "c++"
+                    && (e.path().parent() != Some(cxx_target.as_path())
+                        || e.file_name() == "esp32s3")
+            })
         {
             let entry = entry?;
             if !entry.file_type().is_dir() {
@@ -109,6 +150,10 @@ pub fn stage(gcc: &Path, dest: &Path) -> Result<()> {
             }
         }
     }
+    ensure!(
+        !cxx || dest.join(CXX_INCLUDE).join("array").is_file(),
+        "Missing Xtensa libstdc++ headers"
+    );
     Ok(())
 }
 

@@ -31,23 +31,37 @@ impl Entry {
         Ok(())
     }
 
-    /// Check the initial setup for this profile. Callers also bind the
-    /// host and CLI identity, which are shared by the whole catalog.
-    pub(crate) fn check_plan(&self, data: &J) -> Result<()> {
+    /// Check only package identity. Callers must also bind the host and
+    /// CLI identity shared by the catalog, and verify project provenance.
+    pub(crate) fn check_package(&self, data: &J) -> Result<()> {
         self.check_selection(data)?;
         ensure!(
             data["schema_version"] == 1
-                && data["lock_sha256"] == self.lock_sha256
                 && data["tree_sha256"] == self.tree_sha256
                 && data.get("base_sha256") == Some(&json!(self.base_sha256))
                 && data["archive_bytes"] == self.archive_bytes
-                && data["installed_bytes"] == self.installed_bytes
+                && data["installed_bytes"] == self.installed_bytes,
+            "Setup plan differs from the Lite kit catalog"
+        );
+        Ok(())
+    }
+
+    /// A restored application can carry a separately verified bound lock.
+    pub(crate) fn check_plan_for_lock(&self, data: &J, lock: &str) -> Result<()> {
+        self.check_package(data)?;
+        ensure!(
+            data["lock_sha256"] == lock
                 && data.get("previous_install_sha256") == Some(&J::Null)
                 && data.get("auth").is_none()
                 && data.get("signed_index").is_none(),
             "Setup plan differs from the Lite kit catalog"
         );
         Ok(())
+    }
+
+    /// Initial setup always requires the pristine catalog lock.
+    pub(crate) fn check_plan(&self, data: &J) -> Result<()> {
+        self.check_plan_for_lock(data, &self.lock_sha256)
     }
 }
 
@@ -95,11 +109,12 @@ fn install(root: &Path, app: &Path, kit: &Kit, name: &str, entry: &Entry) -> Res
     })
 }
 
-pub(super) fn run(root: &Path, kit: &Kit, name: &str) -> Result<J> {
+/// Authenticate an exact kit profile and bind its SDK without executing it.
+/// A separately exported workspace must pass the same pristine lock checks.
+pub(crate) fn prepare(root: &Path, kit: &Kit, name: &str, app: &Path) -> Result<(J, bool)> {
     check_name(name)?;
     let entry = kit.profiles.get(name).context("Unknown Lite kit profile")?;
-    checked_dir(&root.join("examples"))?;
-    let app = checked_dir(&project(root, name))?;
+    let app = checked_dir(app)?;
     // Include ignored files and cache directories in the link check before
     // any setup or build operation can write through a redirected path.
     lite_bundle::names(&app)?;
@@ -154,6 +169,15 @@ pub(super) fn run(root: &Path, kit: &Kit, name: &str) -> Result<J> {
     } else {
         lite::check_selection(selected, &applied)?;
     }
+    Ok((lock, fresh))
+}
+
+pub(super) fn run(root: &Path, kit: &Kit, name: &str) -> Result<J> {
+    check_name(name)?;
+    let entry = kit.profiles.get(name).context("Unknown Lite kit profile")?;
+    checked_dir(&root.join("examples"))?;
+    let app = checked_dir(&project(root, name))?;
+    let (lock, fresh) = prepare(root, kit, name, &app)?;
     // Use build-project's bound branch directly. A concurrent relock must
     // never redirect this offline operation to the full SDK.
     let mut result = lite::build_bound(&app, &lock)?;

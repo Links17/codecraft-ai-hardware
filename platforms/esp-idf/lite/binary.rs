@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path};
 
-const TABLE: &str = "partition_table/partition-table.bin";
-const BOOT: &str = "bootloader/bootloader.bin";
+pub(crate) const TABLE: &str = "partition_table/partition-table.bin";
+pub(crate) const BOOT: &str = "bootloader/bootloader.bin";
 
 // Generated Kconfig choices and their derived strings must agree. In
 // particular, the derived "dio" string alone cannot distinguish QIO and QOUT.
@@ -26,7 +26,7 @@ fn choice<'a>(cfg: &'a Value, prefix: &str) -> Result<&'a str> {
     selected.with_context(|| format!("Missing {prefix} choice"))
 }
 
-pub(super) struct ImageParams {
+pub(crate) struct ImageParams {
     header: [u8; 2],
     flash_bytes: u32,
 }
@@ -57,22 +57,10 @@ impl ImageParams {
             "DIO" | "QIO" => "dio",
             _ => bail!("Unsupported ESP32-S3 flash mode"),
         };
-        // esptool 5.3.1 targets/esp32s3.py inherits FLASH_SIZES and
-        // FLASH_FREQUENCY from targets/esp32.py. cmds.py FLASH_MODES maps
-        // DIO to 2. The size nibble is log2(capacity in MiB).
         let size = choice(cfg, "ESPTOOLPY_FLASHSIZE_")?;
-        let exponent = match size {
-            "8MB" => 3,
-            "16MB" => 4,
-            "32MB" => 5,
-            _ => bail!("Unsupported ESP32-S3 flash size"),
-        };
-        let (freq, speed) = match choice(cfg, "ESPTOOLPY_FLASHFREQ_")? {
-            "80M" => ("80m", 0xf),
-            "40M" => ("40m", 0),
-            "20M" => ("20m", 2),
-            _ => bail!("Unsupported ESP32-S3 flash frequency"),
-        };
+        let freq = choice(cfg, "ESPTOOLPY_FLASHFREQ_")?;
+        ensure!(freq.ends_with('M'), "Unsupported ESP32-S3 flash frequency");
+        let freq = freq.to_ascii_lowercase();
         // ESP-IDF v6.0.2 components/esptool_py/flasher_args.json.in and
         // project_include.cmake, __esptool_py_setup_esptool_py_args.
         ensure!(
@@ -105,6 +93,30 @@ impl ImageParams {
                 "Unsupported elf2image recipe"
             );
         }
+        Self::from_settings(&flash["flash_settings"])
+    }
+
+    fn from_settings(settings: &Value) -> Result<Self> {
+        ensure!(
+            settings["flash_mode"] == "dio" && obj(settings)?.len() == 3,
+            "Unsupported ESP32-S3 flash settings"
+        );
+        // esptool 5.3.1 targets/esp32s3.py inherits FLASH_SIZES and
+        // FLASH_FREQUENCY from targets/esp32.py. cmds.py FLASH_MODES maps
+        // DIO to 2. The size nibble is log2(capacity in MiB).
+        let size = s(&settings["flash_size"])?;
+        let exponent = match size {
+            "8MB" => 3,
+            "16MB" => 4,
+            "32MB" => 5,
+            _ => bail!("Unsupported ESP32-S3 flash size"),
+        };
+        let speed = match s(&settings["flash_freq"])? {
+            "80m" => 0xf,
+            "40m" => 0,
+            "20m" => 2,
+            _ => bail!("Unsupported ESP32-S3 flash frequency"),
+        };
         Ok(Self {
             header: [2, (exponent << 4) | speed],
             flash_bytes: (1024 * 1024) << exponent,
@@ -173,22 +185,15 @@ pub(super) fn check_build(build: &Path, name: &str, argv: &[String]) -> Result<(
     Ok((params, capacity))
 }
 
-fn app_partition(
-    build: &Path,
+/// Bind the generated SDK settings to the command and the three image offsets.
+/// Factory planning uses the exact same checks on its hash-verified buffers.
+pub(crate) fn flash_inputs(
+    cfg: &Value,
+    flash: &Value,
     name: &str,
     argv: Option<&[String]>,
-) -> Result<(ImageParams, u32, u32)> {
+) -> Result<(ImageParams, [u32; 3])> {
     check_name(name)?;
-    let input = |file: &str| -> Result<_> {
-        let path = safe(build, file)?;
-        ensure!(
-            path.symlink_metadata()?.is_file(),
-            "Invalid flash input: {file}"
-        );
-        Ok(path)
-    };
-    let flash = read(&input("flasher_args.json")?)?;
-    let cfg = read(&input("config/sdkconfig.json")?)?;
     ensure!(
         flash["extra_esptool_args"]["chip"] == "esp32s3"
             && cfg["IDF_TARGET"] == "esp32s3"
@@ -222,7 +227,7 @@ fn app_partition(
             "Unsupported sdkconfig flag: {flag}"
         );
     }
-    let params = ImageParams::from_build(&cfg, &flash, name, argv)?;
+    let params = ImageParams::from_build(cfg, flash, name, argv)?;
     ensure!(
         obj(&flash["flash_files"])?.len() == 3,
         "Unexpected flash inputs"
@@ -244,15 +249,37 @@ fn app_partition(
     let offset = address("app", &format!("{name}.bin"))?;
     let table_at = address("partition-table", TABLE)?;
     let boot_at = address("bootloader", BOOT)?;
-    let mut boot = fs::File::open(input(BOOT)?)?;
-    let mut header = [0; 24];
-    boot.read_exact(&mut header)?;
     ensure!(
         cfg["BOOTLOADER_OFFSET_IN_FLASH"] == boot_at
             && cfg["PARTITION_TABLE_OFFSET"] == table_at
             && boot_at % 4096 == 0
-            && table_at % 4096 == 0
-            && boot.metadata()?.len() <= u64::from(table_at.saturating_sub(boot_at))
+            && table_at % 4096 == 0,
+        "Invalid bootloader or partition table placement"
+    );
+    Ok((params, [boot_at, table_at, offset]))
+}
+
+fn app_partition(
+    build: &Path,
+    name: &str,
+    argv: Option<&[String]>,
+) -> Result<(ImageParams, u32, u32)> {
+    let input = |file: &str| -> Result<_> {
+        let path = safe(build, file)?;
+        ensure!(
+            path.symlink_metadata()?.is_file(),
+            "Invalid flash input: {file}"
+        );
+        Ok(path)
+    };
+    let flash = read(&input("flasher_args.json")?)?;
+    let cfg = read(&input("config/sdkconfig.json")?)?;
+    let (params, [boot_at, table_at, offset]) = flash_inputs(&cfg, &flash, name, argv)?;
+    let mut boot = fs::File::open(input(BOOT)?)?;
+    let mut header = [0; 24];
+    boot.read_exact(&mut header)?;
+    ensure!(
+        boot.metadata()?.len() <= u64::from(table_at.saturating_sub(boot_at))
             && params.matches(&header),
         "Invalid bootloader header or partition table placement"
     );
@@ -264,63 +291,16 @@ fn app_partition(
         "Invalid partition table length"
     );
     file.read_exact(&mut table)?;
-    let capacity = factory_capacity(&table, &cfg, table_at, offset, params.flash_bytes)?;
+    let capacity = super::super::lite_partitions::replay_capacity(
+        &table,
+        cfg.get("PARTITION_TABLE_MD5")
+            .map(|v| v.as_bool().context("Invalid partition MD5 flag"))
+            .transpose()?,
+        table_at,
+        offset,
+        params.flash_bytes,
+    )?;
     Ok((params, offset, capacity))
-}
-
-// ESP-IDF v6.0.2 components/partition_table/gen_esp32part.py,
-// PartitionDefinition.STRUCT_FORMAT, ALIGNMENT and PartitionTable.to_binary.
-fn factory_capacity(
-    table: &[u8],
-    cfg: &Value,
-    table_at: u32,
-    offset: u32,
-    flash_bytes: u32,
-) -> Result<u32> {
-    ensure!(
-        table.ends_with(&[0xff; 32]),
-        "Missing partition table end marker"
-    );
-    let mut end = table_at.checked_add(4096).context("Table overflow")?;
-    let mut app = None;
-    let mut rows = table.chunks_exact(32);
-    while let Some(row) = rows.next() {
-        let md5 = row.starts_with(&[0xeb, 0xeb]);
-        if md5 || row == [0xff; 32] {
-            ensure!(
-                cfg.get("PARTITION_TABLE_MD5").is_none_or(|v| v == md5)
-                    && row[2..16] == [0xff; 14]
-                    && rows.all(|rest| rest == [0xff; 32]),
-                "Invalid partition table trailer"
-            );
-            break;
-        }
-        let start = word(row, 4)?;
-        let size = word(row, 8)?;
-        ensure!(
-            row.starts_with(&[0xaa, 0x50])
-                && matches!(row[2], 0 | 1)
-                && word(row, 28)? == 0
-                && start >= end
-                && start % 4096 == 0
-                && size > 0,
-            "Invalid or overlapping partition"
-        );
-        end = start.checked_add(size).context("Partition overflow")?;
-        ensure!(end <= flash_bytes, "Partition exceeds configured flash");
-        if row[2] == 0 {
-            ensure!(
-                row[3] == 0
-                    && app.is_none()
-                    && offset == start
-                    && start % 65536 == 0
-                    && size % 4096 == 0,
-                "Application partition mismatch"
-            );
-            app = Some(size);
-        }
-    }
-    app.context("Missing factory partition")
 }
 
 /// Check the application in a fresh attempt directory, independently of
@@ -371,49 +351,10 @@ fn verify_image(build: &Path, name: &str, capture: Option<&[String]>) -> Result<
         "Application ELF entry mismatch"
     );
 
-    // esptool 5 bin_image.py, ESP32FirmwareImage.save and loader.py,
-    // ESPLoader.checksum. Each payload is word-aligned. The footer has
-    // a final XOR byte at a 16-byte boundary followed by a SHA-256 digest.
-    let mut pos = 24;
-    let mut checksum = 0xef;
-    let mut segments = vec![];
-    let mut ranges = vec![];
-    for _ in 0..bin[1] {
-        let addr = word(&bin, pos)?;
-        let len = word(&bin, pos + 4)?;
-        pos += 8;
-        ensure!(
-            len != 0 && len % 4 == 0 && len < 1 << 24,
-            "Invalid segment size"
-        );
-        let end = pos + len as usize;
-        let payload = bin.get(pos..end).context("Truncated segment")?;
-        checksum = payload.iter().fold(checksum, |acc, b| acc ^ b);
-        if addr == 0 {
-            ensure!(payload.iter().all(|&b| b == 0), "Nonzero alignment block");
-        } else {
-            addr.checked_add(len).context("Segment overflow")?;
-            // ESP-IDF v6.0.2 components/soc/esp32s3/include/soc/soc.h
-            // SOC_DROM_*, SOC_IROM_* and esptool 5's flash alignment rule.
-            if matches!(addr, 0x3c000000..0x3e000000 | 0x42000000..0x44000000) {
-                ensure!(
-                    addr as usize % 65536 == pos % 65536,
-                    "Misaligned flash segment"
-                );
-            }
-            ranges.push((addr, pos..end));
-        }
-        segments.push(json!({"address":addr, "offset":pos, "size":len}));
-        pos = end;
-    }
-    let footer = (pos + 1).next_multiple_of(16);
-    ensure!(
-        bin.len() == footer + 32
-            && bin[pos..footer - 1].iter().all(|&b| b == 0)
-            && bin[footer - 1] == checksum
-            && Sha256::digest(&bin[..footer])[..] == bin[footer..],
-        "Invalid application checksum, length or digest"
-    );
+    let Payload {
+        segments,
+        mut ranges,
+    } = payload(&bin)?;
     let bin_hash = hash(&bin);
     // Undo the digest patch, then compare every ELF byte by load address.
     // esptool may split RAM sections to align flash and merge adjacent ones.
@@ -456,4 +397,109 @@ fn verify_image(build: &Path, name: &str, capture: Option<&[String]>) -> Result<
         "size": bin.len(), "sha256": bin_hash, "elf_sha256": format!("{elf_hash:x}"),
         "entry": entry, "segments": segments, "partition_offset": offset, "partition_size": capacity
     }))
+}
+
+struct Payload {
+    segments: Vec<Value>,
+    ranges: Vec<(u32, std::ops::Range<usize>)>,
+}
+
+// Caller has already validated the fixed ESP32-S3 header including count.
+fn payload(bin: &[u8]) -> Result<Payload> {
+    // esptool 5 bin_image.py, ESP32FirmwareImage.save and loader.py,
+    // ESPLoader.checksum. Each payload is word-aligned. The footer has
+    // a final XOR byte at a 16-byte boundary followed by a SHA-256 digest.
+    let mut pos = 24;
+    let mut checksum = 0xef;
+    let mut segments = vec![];
+    let mut ranges = vec![];
+    for _ in 0..bin[1] {
+        let addr = word(bin, pos)?;
+        let len = word(bin, pos + 4)?;
+        pos += 8;
+        ensure!(
+            len != 0 && len % 4 == 0 && len < 1 << 24,
+            "Invalid segment size"
+        );
+        let end = pos + len as usize;
+        let payload = bin.get(pos..end).context("Truncated segment")?;
+        checksum = payload.iter().fold(checksum, |acc, b| acc ^ b);
+        if addr == 0 {
+            ensure!(payload.iter().all(|&b| b == 0), "Nonzero alignment block");
+        } else {
+            addr.checked_add(len).context("Segment overflow")?;
+            // ESP-IDF v6.0.2 components/soc/esp32s3/include/soc/soc.h
+            // SOC_DROM_*, SOC_IROM_* and esptool 5's flash alignment rule.
+            if matches!(addr, 0x3c000000..0x3e000000 | 0x42000000..0x44000000) {
+                ensure!(
+                    addr as usize % 65536 == pos % 65536,
+                    "Misaligned flash segment"
+                );
+            }
+            ranges.push((addr, pos..end));
+        }
+        segments.push(json!({"address":addr, "offset":pos, "size":len}));
+        pos = end;
+    }
+    let footer = (pos + 1).next_multiple_of(16);
+    ensure!(
+        bin.len() == footer + 32
+            && bin[pos..footer - 1].iter().all(|&b| b == 0)
+            && bin[footer - 1] == checksum
+            && Sha256::digest(&bin[..footer])[..] == bin[footer..],
+        "Invalid image checksum, length or digest"
+    );
+    Ok(Payload { segments, ranges })
+}
+
+/// Standalone release verification has the checked BIN, but no SDK or ELF.
+/// At build time verify_image additionally checks every ELF load section.
+pub(crate) fn verify_factory_bin(
+    bin: &[u8],
+    settings: &Value,
+    capacity: u64,
+    app: Option<&str>,
+    receipt: Option<&Value>,
+) -> Result<()> {
+    let params = ImageParams::from_settings(settings)?;
+    ensure!(
+        u64::from(params.flash_bytes) == capacity && params.matches(bin),
+        "Invalid ESP32-S3 image header or flash settings"
+    );
+    if let Some(name) = app {
+        check_name(name)?;
+        ensure!(
+            bin.len() >= 32 + 256
+                && word(bin, 28)? >= 256
+                && word(bin, 32)? == 0xabcd5432
+                && bin[80..112].split(|&b| b == 0).next() == Some(name.as_bytes()),
+            "Unexpected ESP32-S3 application descriptor"
+        );
+    } else {
+        ensure!(
+            word(bin, 32)? != 0xabcd5432,
+            "Application used as bootloader"
+        );
+    }
+    let segments = payload(bin)?;
+    let entry = word(bin, 4)?;
+    if let Some(image) = receipt {
+        let elf_hash = sha2::digest::Output::<Sha256>::from(<[u8; 32]>::try_from(
+            bin.get(0xb0..0xd0).context("Missing ELF digest")?,
+        )?);
+        ensure!(
+            image["entry"] == entry
+                && image["segments"].as_array() == Some(&segments.segments)
+                && image["elf_sha256"] == format!("{elf_hash:x}"),
+            "Lite application receipt metadata mismatch"
+        );
+    }
+    ensure!(
+        segments
+            .ranges
+            .iter()
+            .any(|(addr, r)| entry >= *addr && ((entry - *addr) as usize) < r.len()),
+        "Image entry is outside load segments"
+    );
+    Ok(())
 }

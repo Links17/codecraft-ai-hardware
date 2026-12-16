@@ -654,6 +654,33 @@ fn check_profile(executable: &Path, kit: &Path, pin: &str, reference: &Reference
     Ok(())
 }
 
+// A separately distributed profile must reconstruct the reference application
+// without the original kit's shared donor, an activated SDK or home caches.
+fn check_selected_profile(kit: &Path, pin: &str, reference: &Reference) -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let root = scratch.path().canonicalize()?;
+    let selected = root.join("selected");
+    let mut command = consumer_cli(&root);
+    command
+        .args(["lite", "kit", "select", "--kit"])
+        .arg(kit)
+        .args(["--sha256", pin, "--output"])
+        .arg(&selected);
+    let report = run(reference.case.select(&mut command))?;
+    let output_pin = digest(&selected.join("kit.json"))?;
+    let executable = selected.join(format!("codecraft{}", env::consts::EXE_SUFFIX));
+    ensure!(
+        report["status"] == "passed"
+            && report["source_kit_sha256"] == pin
+            && report["kit_sha256"] == output_pin
+            && report["profile_count"] == 1
+            && report["base"] == reference.case.profile
+            && digest(&executable)? == digest(Path::new(CLI))?,
+        "Incomplete single-profile kit"
+    );
+    check_profile(&executable, &selected, &output_pin, reference)
+}
+
 fn check_kit(kit: &Path, pin: &str, references: &mut [Reference], plan: &KitPlan) -> Result<()> {
     let executable = kit.join(format!("codecraft{}", env::consts::EXE_SUFFIX));
     ensure!(
@@ -685,6 +712,7 @@ fn check_kit(kit: &Path, pin: &str, references: &mut [Reference], plan: &KitPlan
         .context("Missing kit base")?;
     if references.len() > 1 {
         references.swap(index, 1);
+        check_selected_profile(kit, pin, &references[0])?;
     }
     let base_app = kit.join("examples").join(base);
     let base_lock = base_app.join("codecraft.lock");

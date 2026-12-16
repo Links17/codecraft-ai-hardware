@@ -18,10 +18,16 @@ mod kit_catalog;
 mod kit_create;
 #[path = "lite_cases/kit_fixture.rs"]
 mod kit_fixture;
+#[path = "lite_cases/kit_select.rs"]
+mod kit_select;
 #[path = "lite_cases/kit_start.rs"]
 mod kit_start;
 #[path = "lite_cases/multiboard.rs"]
 mod multiboard;
+#[path = "lite_cases/object_cache.rs"]
+mod object_cache;
+#[path = "lite_cases/profile_fixture.rs"]
+mod profile_fixture;
 #[path = "lite_cases/registry_fixture.rs"]
 mod registry_fixture;
 #[path = "lite_cases/registry_install.rs"]
@@ -34,6 +40,10 @@ mod registry_transport;
 mod registry_trust;
 #[path = "lite_cases/signed_setup.rs"]
 mod signed_setup;
+#[path = "lite_cases/workflow.rs"]
+mod workflow;
+
+use profile_fixture::profile_for;
 
 const TARGET: &str = "esp-idf/sensecap-watcher";
 const EXAMPLE: &str = "touch_read";
@@ -47,6 +57,10 @@ fn invoke(dir: &Path, args: &[&str], success: bool) -> Value {
         .args(args)
         .env_remove("IDF_PATH")
         .env_remove("CODECRAFT_LITE_CONFIG")
+        .env(
+            "CODECRAFT_LITE_STORE",
+            dir.canonicalize().unwrap().join("isolated-store"),
+        )
         .env("PATH", dir.join("tools"))
         .env("PROBE_LOG", dir.join("probed"))
         .output()
@@ -145,35 +159,6 @@ fn capture_rejects_missing_and_unrelated_full_build_receipts() {
 // below must name the failed check, even though compilation cannot succeed.
 fn profile(dir: &Path) -> Value {
     profile_for(&dir.join("app"), &dir.join("package"), EXAMPLE)
-}
-
-fn profile_for(project: &Path, package: &Path, example: &str) -> Value {
-    let mut lock = read(&project.join("codecraft.lock")).unwrap();
-    let board = lock["target"]
-        .as_str()
-        .unwrap()
-        .strip_prefix("esp-idf/")
-        .unwrap();
-    let file = format!("devices/{board}/targets/examples/{example}/main/main.c");
-    let source_sha256 = lock["files"][&file].clone();
-    assert!(source_sha256.is_string(), "unlocked source {file}");
-    lock["dependency_graph"]["files"][&file] = Value::Null;
-    lock["files"][&file] = Value::Null;
-    let fixed = identity(&json!([lock["dependency_graph"], lock["files"]]));
-    fs::create_dir(package).unwrap();
-    fs::write(package.join("lib.a"), b"library").unwrap();
-    json!({
-        "schema_version": 2, "target": lock["target"], "variant": lock["variant"],
-        "example": example, "source_sha256": source_sha256,
-        "host": format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
-        "cli": lock["cli"], "toolchain": {
-            "status": "passed", "version": "ESP-IDF v6.0.2",
-            "compiler": "xtensa-esp-elf-gcc (crosstool-NG esp-15.2.0_20251204) 15.2.0"
-        },
-        "sdkconfig_sha256": hash(b"reviewed"),
-        "tree": {"lib.a": {"sha256": hash(b"library"), "bytes": 7, "executable": false}},
-        "fixed_digest": fixed, "recipe": {}
-    })
 }
 
 #[test]
@@ -652,9 +637,109 @@ fn ldgen_rejects_uncertified_generator_and_thin_archive() {
     let error = ldgen::stage(&build, dir, dir, &package).unwrap_err();
     assert!(error.to_string().contains("ldgen revision"), "{error}");
     fs::write(build.join("esp-idf/main/libmain.a"), b"!<thin>\n").unwrap();
-    let error = ldgen::generate(&package, &build, dir).unwrap_err();
+    let error = ldgen::generate(&package, &build, dir, &["main.c.obj".to_owned()]).unwrap_err();
     assert!(
         error.to_string().contains("regular application archive"),
         "{error}"
     );
+}
+
+#[test]
+fn bound_profile_accepts_reviewed_flat_sources_but_not_a_different_component() {
+    let tmp = export();
+    let dir = tmp.path();
+    let pin = kit_fixture::create(dir);
+    let project = "kit/examples/touch_read";
+    let app = dir.join(project);
+    let main = app.join(APP).join("main");
+    // A forbidden compiler option serves as a sentinel after all metadata
+    // checks. No native compiler may run in this test.
+    let start = [
+        "lite",
+        "kit",
+        "start",
+        "--kit",
+        "kit",
+        "--sha256",
+        &pin,
+        "--profile",
+        EXAMPLE,
+    ];
+    let first = invoke(dir, &start, false);
+    assert!(
+        first["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("compile option"),
+        "{first}"
+    );
+    let lock = app.join("codecraft.lock");
+    let bound = read(&lock).unwrap();
+    for file in ["helper.c", "helper.h", "words.cpp", "words-2.hpp"] {
+        fs::write(main.join(file), "/* local */\n").unwrap();
+    }
+    let drift = invoke(dir, &["build-project", project], false);
+    assert!(
+        drift["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Source differs from lock"),
+        "{drift}"
+    );
+    assert_eq!(read(&lock).unwrap(), bound);
+    let relock = ["lock-project", project];
+    invoke(dir, &relock, true);
+    let updated = read(&lock).unwrap();
+    assert_eq!(updated["origin"], bound["origin"]);
+    assert_eq!(updated["resolved_toolchain"], bound["resolved_toolchain"]);
+    assert_ne!(updated["source_digest"], bound["source_digest"]);
+    invoke(dir, &["verify-project", project], true);
+    let resumed = invoke(dir, &start, false);
+    assert!(
+        resumed["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("compile option"),
+        "{resumed}"
+    );
+    let cmake = main.join("CMakeLists.txt");
+    let mut original = fs::read(&cmake).unwrap();
+    original.extend_from_slice(b"\n# changed component registration\n");
+    fs::write(cmake, original).unwrap();
+    invoke(dir, &relock, true);
+    let result = invoke(dir, &start, false);
+    assert_eq!(result["data"]["status"], "not_supported", "{result}");
+    assert!(
+        result["data"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("matching profile"),
+        "{result}"
+    );
+    assert_eq!(
+        read(&app.join(".codecraft/lite-receipt.json")).unwrap()["status"],
+        "not_run"
+    );
+}
+
+#[test]
+fn lite_rejects_ambiguous_or_redirected_extra_sources() {
+    let tmp = export();
+    let dir = tmp.path();
+    let mut manifest = profile(dir);
+    manifest["recipe"] = json!({"compile":["-fplugin=fixture"], "link":[], "image":[]});
+    let main = dir.join("app").join(APP).join("main");
+    for name in ["-bad.c", "two words.c", "build-ignore.c"] {
+        let path = main.join(name);
+        fs::write(&path, b"/* unsupported */").unwrap();
+        invoke(dir, &["lock-project", "app"], true);
+        reject_build(dir, &manifest, "invalid lite application filename");
+        fs::remove_file(path).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("main.c", main.join("alias.c")).unwrap();
+        invoke(dir, &["lock-project", "app"], true);
+        reject_build(dir, &manifest, "regular lite application file");
+    }
 }

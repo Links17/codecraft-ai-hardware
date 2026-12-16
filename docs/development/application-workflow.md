@@ -94,11 +94,27 @@ For a new ESP-IDF application, check the scope before installing tools.
 Respect the user's chosen source. If the trusted reference checkout offers a
 pinned Release kit for this host and no other source was selected, prefer
 that kit automatically on an exact match. Respect an explicit Full
-choice and keep an existing project's locked backend. Lite compiles just
-the selected example's existing `main/main.c` against the captured headers
-and libraries. Choose Full for a custom `--brief` or `--skills`,
-additional files, C++, BSP, dependency, configuration or partition changes,
-and factory images. Report any conflict with an explicit Lite request.
+choice and keep an existing project's locked backend. Lite compiles the
+application against a fixed set of headers, libraries and build settings.
+Choose Full for a custom `--brief` or `--skills`, changes to the BSP, SDK,
+component dependencies, CMake, compiler flags or partitions, or a feature
+missing from the selected profile. Report any conflict with an explicit
+Lite request.
+
+Check the matching CLI's `setup --help` and `build-project --help`. The
+automatic setup, multiple source files and Lite factory commands below
+require a kit produced with the updated CLI. The earlier Mac preview
+(`lite-macos-arm64-preview.1`) supports edits to the existing `main/main.c`
+and application BINs only. Keep that preview with its pinned executable.
+To migrate, obtain a newly verified kit, retain the original project and
+reapply reviewed application edits to a fresh matching export.
+
+With the updated CLI and a reference catalog, run
+`codecraft lite candidates --target esp-idf/reterminal-sticky --interface display`
+to find examples declaring the requested interface. Repeat `--interface`
+when the same example must supply several capabilities. Check actual
+availability in the verified kit or registry before choosing a profile.
+Do not combine unrelated examples to satisfy a request.
 
 ### Use a verified offline kit
 
@@ -111,6 +127,27 @@ For planning or setup alone, stop before `lite kit start`. For a requested
 build, use `codecraft lite kit start --kit <directory> --sha256 <pin> --profile <id>`.
 Open `examples/<id>` under the kit and follow [Build and switch](#build-and-switch).
 Do not run `new` over an exported application.
+
+### Install from a kit without compiling
+
+For the updated CLI, set `KIT` to the absolute path of the verified kit,
+`PIN` to the independently trusted SHA-256 of `kit.json` and `APP` to the
+chosen pristine `$KIT/examples/<id>` or a pristine copy. Use a writable
+copy and keep the original for recovery. On macOS run these commands once
+setup is authorized.
+
+```sh
+"$KIT/codecraft" setup --project "$APP" --auto --kit "$KIT" --sha256 "$PIN"
+"$KIT/codecraft" verify-project "$APP"
+```
+
+The CLI selects the exact Target, example and variant from the project
+lock. It does not contact a registry, run a build or replace a Full
+selection. Check `data.backend`, `data.status`, `data.profile` and
+`data.installed_bytes`. An unbound project requires a pinned kit.
+For an existing Lite installation, `codecraft setup --project . --auto`
+checks it locally. If a source checkout omitted the installed SDK, supply
+the matching kit and pin to restore that selection. Stop on a trust error.
 
 ### Select a signed template
 
@@ -157,17 +194,28 @@ Read the exported AGENTS.md and selected context. Confirm
 `resolved_toolchain.backend` in codecraft.lock is `lite`. Use
 `codecraft verify-project .` and, for an authorized build,
 `codecraft build-project .` directly. The project has its own tools for
-offline builds. After reviewing a change to `main/main.c`, run
+offline builds. With the updated CLI, retain the selected example's
+`main/main.c`. Additional `.c` and `.h` files go directly beside it.
+Use a C++ profile for `.cpp` helpers and `.hpp` headers. Use quoted includes
+for local headers and C linkage at the C/C++ boundary. Limit each filename
+to 96 bytes. Use ASCII letters, digits, underscores and hyphens in the stem,
+avoid a leading hyphen and ensure names are unique even when case is
+ignored. Do not add source subdirectories, include another
+implementation file or change the captured build lists in Lite.
+
+After reviewing the application changes, run
 `codecraft lock-project .` before rebuilding. Check `data.backend`,
 `data.results[0].status`, `data.bin` and `data.image.sha256` for this attempt.
-Lite emits an application BIN. A Lite attempt invalidates any Full build
-receipt for this project.
+The default output is an application BIN. Use the
+[factory workflow](#firmware-images-and-device-operations) for a complete
+image. A Lite attempt invalidates any Full build receipt for this project.
 
 If a profile is absent, an integrity check fails or the change exceeds
 Lite's scope, explain the reason and offer Full explicitly. Never switch
 silently or use files that failed verification.
 For a deliberate switch in an existing application, activate the declared
-ESP-IDF toolchain, review the inputs, run
+ESP-IDF toolchain, explicitly register any new translation units in the
+private project's `main/CMakeLists.txt`, review the inputs, run
 `codecraft lock-project . --toolchain --backend full` and build again.
 Preserve the original import and user edits.
 
@@ -201,6 +249,14 @@ requests or changes affecting all Targets.
 
 ### ESP-IDF incremental builds and agent diagnostics
 
+For Lite, `data.cache_hit` reports reuse of the entire application BIN.
+When rebuilding multiple source files, `data.timings_ms.object_hits` and
+`object_misses` are counts. A whole-image hit skips those stages. Editing a
+shared header or changing the list of source files invalidates all of the
+corresponding objects. After a cache integrity failure, preserve diagnostics,
+check the project and package, then discard only the affected project's
+`.codecraft/lite-objects` cache before retrying.
+
 For Full, run `codecraft build-project .` in the same application directory
 after reviewing and locking edits. Ninja keeps the build tree for the selected
 example and variant.
@@ -218,7 +274,7 @@ paths and variant compile definitions retain their native meaning. ESP-IDF's
 reproducible-build configuration uses its own debug mapping.
 
 Codex, Claude Code, Pi and other shell-capable agents can read the same JSON
-on stdout. Inspect the exit code and `data.results[].status` first. For application
+on stdout. Inspect the exit code and `data.results[].status` first. For Full application
 builds, `data.timings_ms` breaks down initial project checks, the toolchain
 probe, firmware build and final project checks. Firmware build time includes
 the independent post-build source, SDK and image checks. Each dispatched
@@ -256,13 +312,26 @@ compatibility.
 
 ## Firmware images and device operations
 
-After an authorized successful Full build, use `firmware plan --project <path>
+For a requested unsigned, unencrypted ESP-IDF factory BIN, use the updated
+CLI from the locked project root. Activate the native SDK for Full. Lite
+uses the verified installed SDK without a separate ESP-IDF installation.
+Choose a new directory under `.codecraft/` or outside the application.
+
+```sh
+codecraft build-project . --firmware factory --output .codecraft/factory
+codecraft firmware verify .codecraft/factory
+```
+
+Check both the build status and `data.firmware.status`. Keep `firmware.bin`
+and `manifest.json` together at `data.firmware.path`. Inspect the manifest's
+write range before considering a device write. A factory image can overwrite
+settings and calibration data in partitions between segments.
+
+To reuse a current successful build, use `firmware plan --project <path>
 --output <new-plan.json>`, `firmware merge --plan <plan.json> --output <new-dir>`,
-then `firmware verify <dir>`. Keep the matching native toolchain active. Planning
-requires current successful build receipts and native layout metadata; offsets
-must not be guessed. Current merging supports unsigned, unencrypted ESP-IDF
-factory BIN. Other formats/platforms report not_supported. Source `package`
-creates a source archive, not a firmware release.
+then `firmware verify <dir>`. Planning requires the successful receipt and
+native layout metadata. Never guess offsets or reuse a failed attempt.
+Source `package` creates a source archive.
 
 No build, merge, package or verification command flashes or publishes. Device
 writes require explicit authorization and an identified board/port. Full-chip

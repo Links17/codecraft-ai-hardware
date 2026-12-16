@@ -17,6 +17,9 @@ pub enum Command {
     Candidates {
         #[arg(long)]
         target: Option<String>,
+        /// Require every named native interface in one example and variant.
+        #[arg(long)]
+        interface: Vec<String>,
     },
     /// Prepare or consume a signed, host-specific Lite registry.
     Registry {
@@ -97,7 +100,9 @@ pub enum Command {
 impl Command {
     pub fn run(self, root: &Path) -> Result<J> {
         match self {
-            Self::Candidates { target } => crate::lite_candidates::list(root, target.as_deref()),
+            Self::Candidates { target, interface } => {
+                crate::lite_candidates::list(root, target.as_deref(), &interface)
+            }
             Self::Registry { command } => command.run(),
             Self::Kit { command } => command.run(),
             Self::Diagnostics { input } => platform::lite_diagnostics::analyze(&input),
@@ -132,7 +137,7 @@ impl Command {
 
 // The absence of a hardware choice is an explicit null. JSON indexing would
 // otherwise silently accept a missing field as a match for that selection.
-fn variant(profile: &J) -> Result<Option<&str>> {
+pub(crate) fn variant(profile: &J) -> Result<Option<&str>> {
     match profile.get("variant") {
         Some(J::Null) => Ok(None),
         Some(J::String(v)) if !v.is_empty() => Ok(Some(v)),
@@ -247,6 +252,43 @@ fn capture(root: &Path, output: &Path) -> Result<J> {
     Ok(result)
 }
 
+pub(crate) fn build_key(root: &Path, pin: &str, lock: &J) -> String {
+    identity(&json!([root, pin, lock]))
+}
+
+/// A cache hit and factory delivery must identify the same replay.
+pub(crate) fn matches_build(
+    row: &J,
+    lock: &J,
+    toolchain: &J,
+    pin: &str,
+    key: &str,
+    bin: &Path,
+) -> bool {
+    row["schema_version"] == 1
+        && row["backend"] == "lite"
+        && row["status"] == "passed"
+        && row["host"] == crate::lite_kit::host()
+        && row["cli"] == lock["cli"]
+        && check_profile(row, lock).is_ok()
+        && row["manifest_sha256"] == pin
+        && row["source_digest"] == lock["source_digest"]
+        && row["toolchain"] == *toolchain
+        && row["key"] == key
+        && row["bin"] == json!(bin)
+}
+
+fn current_attempt(attempt: &J, row: &J) -> bool {
+    attempt["backend"] == "lite"
+        && attempt["pid"].is_u64()
+        && attempt["time"].is_string()
+        && *attempt == row["attempt"]
+}
+
+fn build_record(path: &Path) -> Result<J> {
+    parse(std::str::from_utf8(&lite_setup::bounded(path, 1 << 20)?)?)
+}
+
 fn build(root: &Path, package: &Path, pin: &str, expected: Option<&J>) -> Result<J> {
     let start = Instant::now();
     ensure!(
@@ -264,13 +306,9 @@ fn build(root: &Path, package: &Path, pin: &str, expected: Option<&J>) -> Result
     let _guard = firmware::guard(root, tid)?;
     let receipt = state.join("lite-receipt.json");
     ensure!(!receipt.is_symlink(), "Invalid receipt path");
-    let mut previous = read(&receipt).unwrap_or(J::Null);
-    let last = read(&state.join("build-attempt.json")).unwrap_or(J::Null);
-    if last["backend"] != "lite"
-        || !last["pid"].is_u64()
-        || !last["time"].is_string()
-        || last != previous["attempt"]
-    {
+    let mut previous = build_record(&receipt).unwrap_or(J::Null);
+    let last = build_record(&state.join("build-attempt.json")).unwrap_or(J::Null);
+    if !current_attempt(&last, &previous) {
         previous = J::Null;
     }
     // Invalidate the old attempt even when preflight fails. Replace each file
@@ -284,6 +322,8 @@ fn build(root: &Path, package: &Path, pin: &str, expected: Option<&J>) -> Result
     if full.try_exists()? {
         lite_setup::publish(&full, &pending)?;
     }
+    let lock_path = root.join("codecraft.lock");
+    let lock_sha256 = digest(&lock_path)?;
     let lock = checked_lock(root)?;
     ensure!(
         initial? == lock && expected.is_none_or(|v| v == &lock),
@@ -303,10 +343,17 @@ fn build(root: &Path, package: &Path, pin: &str, expected: Option<&J>) -> Result
     let mut data = adapter.lite_build(root, &lock, package, pin, &previous)?;
     check_profile(&data, &lock)?;
     ensure!(
-        checked_lock(root)? == lock && read(&attempt_path)? == attempt,
+        checked_lock(root)? == lock
+            && digest(&lock_path)? == lock_sha256
+            && build_record(&attempt_path)? == attempt,
         "Project, CLI or attempt changed during Lite build"
     );
     data["name"] = json!(case_name(&lock)?);
+    // Factory delivery requires build-project against the installed SDK.
+    // An explicit, ad hoc lite build is useful for testing package replay.
+    if expected.is_some() {
+        data["lock_sha256"] = json!(lock_sha256);
+    }
     data["attempt"] = attempt;
     data["duration_ms"] = json!(start.elapsed().as_millis());
     lite_setup::publish(&receipt, &data)?;
@@ -314,33 +361,138 @@ fn build(root: &Path, package: &Path, pin: &str, expected: Option<&J>) -> Result
 }
 
 pub(crate) fn inspect(root: &Path, package: &Path, pin: &str) -> Result<J> {
-    inspect_profile(root, package, pin, false)
+    inspect_profile(
+        root,
+        &checked_lock(root)?,
+        package,
+        pin,
+        Inspection::Current,
+    )
 }
 
 pub(crate) fn inspect_original(root: &Path, package: &Path, pin: &str) -> Result<J> {
-    inspect_profile(root, package, pin, true)
+    inspect_profile(
+        root,
+        &checked_lock(root)?,
+        package,
+        pin,
+        Inspection::Original,
+    )
 }
 
-fn inspect_profile(root: &Path, package: &Path, pin: &str, original: bool) -> Result<J> {
-    let lock = checked_lock(root)?;
+enum Inspection<'a> {
+    Current,
+    Original,
+    Firmware(&'a J),
+}
+
+fn inspect_profile(
+    root: &Path,
+    lock: &J,
+    package: &Path,
+    pin: &str,
+    purpose: Inspection,
+) -> Result<J> {
     let catalog = Catalog::load(root)?;
     let target = catalog.target(s(&lock["target"])?)?;
-    let data = platform::adapter(s(&target["platform"])?)?
-        .lite_inspect(root, &lock, package, pin, original)?;
-    check_profile(&data, &lock)?;
+    let mut data = platform::adapter(s(&target["platform"])?)?.lite_inspect(
+        root,
+        lock,
+        package,
+        pin,
+        matches!(purpose, Inspection::Original),
+    )?;
+    check_profile(&data, lock)?;
     ensure!(
         data["backend"] == "lite" && data["status"] == "passed" && data["manifest_sha256"] == pin,
         "Invalid Lite inspection"
     );
+    // Reference images describe the current source, never the toolchain.
+    // Strip this transient evidence before comparing or persisting a lock.
+    let reference = data
+        .as_object_mut()
+        .context("Invalid Lite inspection")?
+        .remove("reference_image");
+    if let (Inspection::Firmware(image), Some(expected)) = (purpose, reference) {
+        ensure!(image == &expected, "Reference image mismatch");
+    }
     Ok(data)
 }
 
-fn installed_path(root: &Path, id: &str) -> Result<PathBuf> {
+pub(crate) fn installed_path(root: &Path, id: &str) -> Result<PathBuf> {
     ensure!(
         id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
         "Invalid Lite installation identity"
     );
     Ok(root.join(".codecraft/lite-sdk").join(id))
+}
+
+/// Called under the firmware guard with the project's checked lock. Never
+/// trust paths from the receipt or run a build to repair a missing input.
+pub(crate) fn firmware_inputs(root: &Path, lock: &J) -> Result<(PathBuf, J)> {
+    let selected = &lock["resolved_toolchain"];
+    ensure!(
+        selected["backend"] == "lite",
+        "Expected a locked Lite project"
+    );
+    let state = root.join(".codecraft");
+    ensure!(state.canonicalize()? == state, "Redirected Lite workspace");
+    let missing = || Unavailable("not_run", "No current passing Lite build receipt".into());
+    let receipt = state.join("lite-receipt.json");
+    if !receipt.try_exists()? && !receipt.is_symlink() {
+        return Err(missing().into());
+    }
+    let row = build_record(&receipt).context("Invalid Lite build receipt")?;
+    if row["status"] != "passed" {
+        return Err(missing().into());
+    }
+    let attempt =
+        build_record(&state.join("build-attempt.json")).context("Stale Lite build attempt")?;
+    ensure!(current_attempt(&attempt, &row), "Stale Lite build attempt");
+    let pin = s(&selected["manifest_sha256"])?;
+    let bin = state.join("lite").join(format!("{pin}.bin"));
+    ensure!(
+        pin.len() == 64
+            && pin.bytes().all(|b| b.is_ascii_hexdigit())
+            && row["name"] == case_name(lock)?
+            && row["lock_sha256"] == digest(&root.join("codecraft.lock"))?
+            && matches_build(
+                &row,
+                lock,
+                &selected["toolchain"],
+                pin,
+                &build_key(root, pin, lock),
+                &bin,
+            ),
+        "Stale Lite build receipt"
+    );
+    const MISMATCH: &str = "Lite application image differs from receipt";
+    ensure!(bin.canonicalize().is_ok_and(|p| p == bin), MISMATCH);
+    let bytes = lite_setup::bounded(&bin, lite_bundle::MAX_FILE).context(MISMATCH)?;
+    ensure!(
+        !bytes.is_empty()
+            && row["image"]["size"] == bytes.len()
+            && row["image"]["sha256"] == hash(&bytes),
+        MISMATCH
+    );
+    let archive = s(&selected["archive_sha256"])?;
+    let package = installed_path(root, archive)?;
+    ensure!(
+        package.canonicalize()? == package,
+        "Redirected Lite installation"
+    );
+    // The installed tree, host, fixed graph and producer CLI must still match
+    // the selected toolchain, even on a cache hit or at merge time.
+    let mut inspected = inspect_profile(
+        root,
+        lock,
+        &package,
+        pin,
+        Inspection::Firmware(&row["image"]),
+    )?;
+    inspected["archive_sha256"] = json!(archive);
+    ensure!(&inspected == selected, "Lite toolchain differs from lock");
+    Ok((package, row))
 }
 
 /// Resolve the reviewed installation without changing any original import data.
@@ -370,7 +522,13 @@ pub(crate) fn bind_reviewed(root: &Path, expected: Option<(&str, &J)>) -> Result
             "Lite kit lock or setup changed during binding"
         );
     }
-    let mut selected = inspect(root, package, s(&reviewed["manifest_sha256"])?)?;
+    let mut selected = inspect_profile(
+        root,
+        &lock,
+        package,
+        s(&reviewed["manifest_sha256"])?,
+        Inspection::Current,
+    )?;
     selected["archive_sha256"] = json!(id);
     check_selection(&selected, &reviewed)?;
     ensure!(

@@ -57,16 +57,73 @@ route before a large installation. Leave unresolved requirements open.
 - Keep an existing application's backend. Honor explicit choices, a supplied
   trusted kit or a [configured signed source](lite-distribution.md#create-an-application).
   Respect offline restrictions. Never retry a failed trust check via another source.
-- For a new ESP-IDF ESP32-S3 application on macOS arm64 that fits an existing
-  example's captured headers, libraries and single `main/main.c`, use the
-  [pinned kit](#prepare-the-mac-preview) when setup is requested. No Lite
+- For a new project, match the host, Target, example, variant, required
+  components and output. Prefer a [current local kit](#use-a-current-local-kit)
+  when supplied and compatible. A per-board or single-profile kit can suffice.
+  Check its bundled CLI's help after verification. A version string alone
+  cannot establish which commands the kit supports.
+- For an application BIN on macOS arm64, use the [pinned Mac preview](#prepare-the-mac-preview)
+  when no other trusted source was selected and the new ESP32-S3 app fits
+  an example's captured headers, libraries and single `main/main.c`. No Lite
   keyword, global CLI, Rust, IDF installation or `trust.json` is needed.
   This route downloads one multi-device ZIP and installs only the selected
   profile on first build.
-- If the host, Target or scope does not fit, report the reason. Follow the
+- If the host, Target or scope does not fit, report the reason and explain
+  the additional installation size before selecting Full. Follow the
   [normal workflow](application-workflow.md#esp-idf-lite) for an appropriate
   alternative. Preserve a requested Lite selection and any explicit Full
   choice. Other stacks use their own platform guidance.
+
+### Use a current local kit
+
+Use a writable copy of a kit produced with the current source. The old
+Mac preview below does **not** provide these flags. Keep the pristine kit
+for recovery. Use its independently trusted `kit.json` SHA-256 as `PIN` and
+the absolute unpacked kit directory as `KIT`. Verify the archive before
+extracting it, then verify `kit.json` and the executable against the trusted
+catalog's `cli_sha256` before running it. Stop on a mismatch. Follow the
+[offline kit procedure](watcher-lite.md#start-from-an-offline-kit).
+
+```sh
+CLI="$KIT/codecraft"
+"$CLI" lite kit list --kit "$KIT" --sha256 "$PIN"
+"$CLI" setup --help
+"$CLI" build-project --help
+```
+
+Pick the matching ID in `data.profiles` and set `PROFILE` to that exact ID.
+For example, a Sticky display profile can be named `reterminal-sticky--epd_hello`
+or `epd_hello`. Read the selected project's AGENTS.md, run discovery and
+context with the bundled CLI, and check the captured components against the
+goal. Stop before binding the application if the user asked for a plan first.
+
+For an authorized setup, use the pristine project or set `APP` to an
+exact copy. The CLI selects the matching profile from the project lock.
+This step installs locally without compiling or connecting to a board.
+
+```sh
+APP="$KIT/examples/$PROFILE"
+"$CLI" setup --project "$APP" --auto --kit "$KIT" --sha256 "$PIN"
+"$CLI" verify-project "$APP"
+```
+
+Check `data.backend` is `lite`, `data.status` is `passed` and the profile
+matches. Report the kit transfer separately from local installation and
+cache reuse. When continuing an installed Lite app, `"$CLI" setup --project "$APP" --auto`
+checks it offline. Follow the [portable workflow](application-workflow.md#esp-idf-lite)
+for supported edits. Run `"$CLI" lock-project "$APP"` after reviewing changes.
+Use `"$CLI" build-project "$APP"` for an application BIN. When the user
+requests a flashable factory image, use the following command instead.
+
+```sh
+"$CLI" build-project "$APP" --firmware factory
+```
+
+Require a successful exit, a passed build and `data.firmware.status` of
+`passed`. Report `firmware.bin` and `manifest.json` under `data.firmware.path`,
+the digest and the write range. A factory image can overwrite persistent
+data, including settings. Report hardware testing separately. Never flash
+or publish on a build request.
 
 ### Prepare the Mac preview
 
@@ -120,6 +177,10 @@ snapshot. Report any mismatch with the requested capabilities. **Stop here
 for a plan-first request.** The next command installs the profile and compiles.
 
 ### Implement the selected application
+
+These steps apply to the pinned Mac preview. Its bundled CLI builds the
+application BIN only on Lite. Use the current local flow above for an
+eligible Lite factory image.
 
 When implementation and a build are in scope, use the actual profile ID.
 The following example assumes the Watcher display prototype was selected.

@@ -17,7 +17,10 @@ use anyhow::Result;
 use schema::{Blob, Index};
 use serde_json::json;
 use state::Trust;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 #[derive(clap::Subcommand)]
 pub enum Command {
@@ -31,6 +34,9 @@ pub enum Command {
         channel: String,
         #[arg(long)]
         generation: u64,
+        /// Stage digest-named assets beside index.json for flat release storage.
+        #[arg(long)]
+        flat: bool,
         #[arg(long)]
         output: PathBuf,
     },
@@ -84,7 +90,40 @@ pub enum Command {
 
 fn receipt(index: &Index, pin: &str) -> J {
     json!({"status":"passed","index_sha256":pin,"channel":index.channel,"generation":index.generation,
-        "host":index.kit.host,"cli_sha256":index.kit.cli_sha256,"device_verification":"not_run"})
+        "host":index.kit.host,"cli_sha256":index.kit.cli_sha256,"flat":index.flat,"device_verification":"not_run"})
+}
+
+impl Index {
+    fn blob_path(&self, digest: &str) -> String {
+        let prefix = if self.flat { "" } else { "blobs/" };
+        format!("{prefix}{digest}.ccl")
+    }
+
+    // Report the cold transfer set without fetching any assets. A target-filtered
+    // listing still needs the base SDK even when it belongs to a different board.
+    fn downloads(&self, target: Option<&str>) -> BTreeMap<&str, J> {
+        let base = &self.kit.profiles[&self.kit.base];
+        self.kit
+            .profiles
+            .iter()
+            .filter(|(_, entry)| target.is_none_or(|id| id == entry.target))
+            .map(|(name, entry)| {
+                let project = &self.projects[name];
+                let donor = entry.base_sha256.as_ref().map(|_| base);
+                let bytes =
+                    project.bytes + entry.archive_bytes + donor.map_or(0, |b| b.archive_bytes);
+                (
+                    name.as_str(),
+                    json!({
+                        "project": self.blob_path(&project.sha256),
+                        "base": donor.map(|b| self.blob_path(&b.archive_sha256)),
+                        "sdk": self.blob_path(&entry.archive_sha256),
+                        "bytes": bytes,
+                    }),
+                )
+            })
+            .collect()
+    }
 }
 
 impl Command {
@@ -96,7 +135,8 @@ impl Command {
                 channel,
                 generation,
                 output,
-            } => stage::run(&kit, &kit_sha256, &channel, generation, &output),
+                flat,
+            } => stage::run(&kit, &kit_sha256, &channel, generation, &output, flat),
             Self::Sign {
                 index,
                 index_sha256,
@@ -128,6 +168,7 @@ impl Command {
             } => {
                 let (mut index, pin) = Trust::load(config, offline, None)?.index(offline)?;
                 let mut data = receipt(&index, &pin);
+                data["downloads"] = json!(index.downloads(target.as_deref()));
                 if let Some(t) = target {
                     index.kit.profiles.retain(|_, entry| entry.target == t);
                 }
@@ -193,7 +234,8 @@ fn resolve(
     let mut total = 0;
     let mut hit = true;
     let mut fetch = |role: &str, blob: &Blob| -> Result<PathBuf> {
-        let fetched = cache::fetch(&trust.cache, &trust.source, blob, offline)?;
+        let relative = index.blob_path(&blob.sha256);
+        let fetched = cache::fetch(&trust.cache, &trust.source, &relative, blob, offline)?;
         total += fetched.transferred;
         hit &= fetched.hit;
         blobs.push(json!({"role":role,"sha256":blob.sha256,"bytes":blob.bytes,

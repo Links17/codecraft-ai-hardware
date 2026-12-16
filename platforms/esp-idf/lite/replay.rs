@@ -1,9 +1,16 @@
 //! No shell, PATH lookup, Python, CMake or network on the consumer.
-use super::{binary, convert, headers, ldgen, link, Profile};
+use super::{binary, convert, headers, ldgen, link, object_cache::Cache, Profile};
 use crate::util::*;
 use anyhow::{ensure, Context, Result};
 use serde_json::json;
-use std::{env, fs, path::Path, process::Command, time::Instant};
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+    thread,
+    time::Instant,
+};
 
 fn path_text(path: &Path) -> Result<String> {
     let path = path
@@ -48,9 +55,16 @@ fn tool(compiler: &Path, build: &Path, name: &str, args: &[String]) -> Result<()
 }
 
 // GCC writes a Make rule. Read all actual includes, including system headers,
-// and require them to be part of the locked package or the staged source.
-fn dependencies(build: &Path, package: &Path, source: &Path) -> Result<()> {
-    let dep = fs::read_to_string(build.join("main.d"))?
+// and require them to be part of the locked package or staged headers.
+// Including a sibling TU would hide dependencies from the object cache.
+fn dependencies(
+    build: &Path,
+    package: &Path,
+    source: &Path,
+    depfile: &str,
+    local: &BTreeSet<PathBuf>,
+) -> Result<()> {
+    let dep = fs::read_to_string(build.join(depfile))?
         .replace("\\\r\n", " ")
         .replace("\\\n", " ");
     let rule = dep
@@ -67,12 +81,44 @@ fn dependencies(build: &Path, package: &Path, source: &Path) -> Result<()> {
             continue;
         }
         ensure!(
-            actual.starts_with(package) || actual.starts_with(build.join("config")),
+            local.contains(&actual)
+                || actual.starts_with(package)
+                || actual.starts_with(build.join("config")),
             "Header outside the Lite profile: {file}"
         );
     }
-    ensure!(seen, "Missing main.c in compiler dependency list");
+    ensure!(seen, "Missing source in compiler dependency list");
     Ok(())
+}
+
+// Only derive paths from checked, flat application filenames. The order of
+// objects in libmain.a must not depend on parallel job completion order.
+fn parallel(units: &[&str], compile: impl Fn(&str) -> Result<()> + Sync) -> Result<()> {
+    if let [one] = units {
+        return compile(one);
+    }
+    let workers = thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(4)
+        .min(units.len());
+    thread::scope(|scope| {
+        let compile = &compile;
+        let tasks = (0..workers)
+            .map(|i| {
+                thread::Builder::new().spawn_scoped(scope, move || {
+                    for name in units[i..].iter().step_by(workers) {
+                        compile(name)?;
+                    }
+                    Ok::<_, anyhow::Error>(())
+                })
+            })
+            .collect::<std::io::Result<Vec<_>>>()?;
+        for task in tasks {
+            task.join()
+                .map_err(|_| anyhow::anyhow!("Lite compile worker panicked"))??;
+        }
+        Ok(())
+    })
 }
 
 pub(super) fn compile(
@@ -81,6 +127,7 @@ pub(super) fn compile(
     manifest: &J,
     work: &Path,
     timings: &mut J,
+    project: Option<(&Path, &J)>,
 ) -> Result<J> {
     let t = Instant::now();
     let ex = profile.example;
@@ -88,29 +135,33 @@ pub(super) fn compile(
     let package = package.canonicalize()?;
     let compiler = package.join("compiler");
     let build = work.join("build");
-    let source = work.join("main.c");
-    let obj_path = build.join("main.c.obj");
+    let single = profile.files.len() == 1;
+    let sources = if single {
+        work.clone()
+    } else {
+        work.join("main")
+    };
     let recipe = &manifest["recipe"];
     let compile = strings(&recipe["compile"])?;
     let link = strings(&recipe["link"])?;
     let image = strings(&recipe["image"])?;
     headers::validate(&compile)?;
     link::validate(&link, ex)?;
+    let cpp = profile
+        .files
+        .iter()
+        .any(|(name, _)| name.ends_with(".cpp"))
+        .then(|| headers::cpp_args(&compile, &package))
+        .transpose()?;
     let vars = [
         ("{BUILD}", path_text(&build)?),
-        ("{SOURCE}", path_text(&source)?),
-        ("{OBJECT}", path_text(&obj_path)?),
         ("{SDK}", path_text(&package.join("sdk"))?),
         ("{PROJECT}", path_text(&package.join("project"))?),
         ("{TOOLCHAIN}", path_text(&compiler)?),
     ];
-    let expand = |args: Vec<String>| {
-        args.into_iter()
-            .map(|arg| {
-                vars.iter()
-                    .fold(arg, |a, (key, value)| a.replace(key, value))
-            })
-            .collect::<Vec<_>>()
+    let expand = |arg: &str| {
+        vars.iter()
+            .fold(arg.to_owned(), |a, (key, value)| a.replace(key, value))
     };
     fs::create_dir_all(build.join("esp-idf/main"))?;
     for (path, record) in obj(&manifest["tree"])? {
@@ -126,34 +177,86 @@ pub(super) fn compile(
             "Staged input changed: {path}"
         );
     }
-    fs::copy(&profile.source, &source)?;
-    ensure!(
-        digest(&source)? == profile.source_hash,
-        "Staged application differs from lock"
-    );
+    let mut local = BTreeSet::new();
+    let mut units = Vec::new();
+    if !single {
+        fs::create_dir(&sources)?;
+    }
+    for (name, hash) in &profile.files {
+        let src = profile.source.with_file_name(name);
+        let staged = sources.join(name);
+        let mut input = crate::lite_bundle::regular(&src)?;
+        std::io::copy(&mut input, &mut fs::File::create_new(&staged)?)?;
+        ensure!(
+            digest(&staged)? == *hash,
+            "Staged application differs from lock: {name}"
+        );
+        if name.ends_with(".h") || name.ends_with(".hpp") {
+            local.insert(staged);
+        } else {
+            units.push(name.as_str());
+        }
+    }
     // Reject inconsistent image settings before running any staged tools.
     // Conversion rechecks the layout after linking, before creating the BIN.
     binary::check_build(&build, ex, &image)?;
-    let mut args = expand(compile);
-    args.extend(["-MD", "-MT", "main", "-MF", "main.d"].map(str::to_owned));
+    let cache = Cache::new(project, manifest, &profile.fixed, &profile.files)?;
+    let dir = path_text(&sources)?;
     timings["stage"] = json!(t.elapsed().as_millis());
     let t = Instant::now();
-    tool(&compiler, &build, "gcc", &args)?;
-    dependencies(&build, &package, &source)?;
+    parallel(&units, |name| {
+        let object = build.join(format!("{name}.obj"));
+        if cache.restore(name, &object)? {
+            return Ok(());
+        }
+        let (driver, flags) = if name.ends_with(".cpp") {
+            ("g++", cpp.as_ref().context("Missing C++ recipe")?)
+        } else {
+            ("gcc", &compile)
+        };
+        let source = sources.join(name);
+        let dep = format!("{name}.d");
+        // Retain the original one-file replay exactly. When files are
+        // added, extend __FILE__ and DWARF maps to the entire main/ directory.
+        let mut args = Vec::with_capacity(flags.len() + 5);
+        for arg in flags {
+            args.push(match arg.as_str() {
+                "{OBJECT}" => path_text(&object)?,
+                "{SOURCE}" => path_text(&source)?,
+                _ if single && arg.contains("={SOURCE}=") => {
+                    arg.replace("{SOURCE}", &path_text(&source)?)
+                }
+                _ if arg.contains("={SOURCE}=") => {
+                    let map = arg
+                        .strip_suffix("/main.c")
+                        .context("Invalid application prefix map")?;
+                    map.replace("{SOURCE}", &dir)
+                }
+                _ => expand(arg),
+            });
+        }
+        args.extend(["-MD", "-MT", "main", "-MF", &dep].map(str::to_owned));
+        tool(&compiler, &build, driver, &args).with_context(|| format!("Compile {name}"))?;
+        dependencies(&build, &package, &source, &dep, &local)?;
+        cache.save(name, &object)
+    })?;
+    cache.report(timings);
     let archive = "esp-idf/main/libmain.a";
-    tool(
-        &compiler,
-        &build,
-        "ar",
-        &["qc", archive, "main.c.obj"].map(str::to_owned),
-    )?;
+    ensure!(
+        !build.join(archive).try_exists()?,
+        "Unexpected captured main archive"
+    );
+    let mut ar = vec!["qc".to_owned(), archive.to_owned()];
+    ar.extend(units.iter().map(|name| format!("{name}.obj")));
+    tool(&compiler, &build, "ar", &ar)?;
     tool(&compiler, &build, "ranlib", &[archive.to_owned()])?;
     timings["compile"] = json!(t.elapsed().as_millis());
     let t = Instant::now();
-    ldgen::generate(&package, &build, &compiler)?;
+    ldgen::generate(&package, &build, &compiler, &ar[2..])?;
     timings["ldgen"] = json!(t.elapsed().as_millis());
     let t = Instant::now();
-    tool(&compiler, &build, "g++", &expand(link))?;
+    let link: Vec<_> = link.iter().map(|arg| expand(arg)).collect();
+    tool(&compiler, &build, "g++", &link)?;
     timings["link"] = json!(t.elapsed().as_millis());
     let t = Instant::now();
     convert::convert(&build, ex, &image)?;

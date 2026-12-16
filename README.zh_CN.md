@@ -24,7 +24,13 @@ CodeCraft AI Hardware 汇集设备知识、原生板级支持包（BSP）、示�
 [首次使用指引](docs/development/agent-client-setup.md#first-run-from-a-repository-link)。
 在 Apple 芯片的 Mac 上，如果有匹配的 ESP32-S3 示例，Agent 可以自行下载并校验
 [65.25 MB 的 Mac 内测包](https://github.com/Links17/codecraft-ai-hardware/releases/tag/lite-macos-arm64-preview.1)。
-包内含 CLI，无需配置下载源。天气界面原型与联网获取实时天气的需求不同，应先明确数据来源再选择构建环境。
+这个已发布的内测包自带 CLI，无需配置下载源，支持修改 `main/main.c` 并生成应用 BIN。
+天气界面原型与联网获取实时天气的需求不同，应先明确数据来源再选择构建环境。
+
+**需要可烧录的出厂镜像？** 告诉 Agent 设备型号和交付目标即可。
+如果已有[使用当前仓库版本制作的可信本地包](docs/development/agent-client-setup.md#use-a-current-local-kit)，
+Agent 可以离线配置匹配的项目并生成 `firmware.bin` 和 `manifest.json`，无需安装完整 ESP-IDF。
+已发布的 Mac 内测包尚不支持这套流程。生成镜像不会写入设备。
 
 ## 你可以做什么
 
@@ -62,7 +68,10 @@ codecraft new --backend lite --lite-config trust.json --target esp-idf/sensecap-
 codecraft build-project projects/watcher-touch
 ```
 
-Lite 目前处于实验阶段，支持修改示例已有的 `main/main.c`。如果所选配置包含硬件变体，请在 `new` 时传入精确的 `--variant`。贡献设备包请参阅 [Lite 打包 Skill](skills/codecraft-development-lite-package/SKILL.md)。使用 Full、修改配置或新增源码文件时，请按下面的步骤操作。
+Lite 目前处于实验阶段。使用当前 CLI 和匹配的配置时，请保留 `main/main.c`，可在同目录下增加 C 源文件和头文件。
+编译 `.cpp` 需要启用 C++ 的配置包。如果所选配置包含硬件变体，请在 `new` 时传入精确的 `--variant`。
+详见 [Lite 支持范围](docs/development/application-workflow.md#esp-idf-lite)及 [Lite 打包 Skill](skills/codecraft-development-lite-package/SKILL.md)。
+需要修改配置、BSP 或组件依赖时，请按下面的 Full 流程操作。
 
 ### 1. 使用 Full 开发时获取仓库并选择板卡
 

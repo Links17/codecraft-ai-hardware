@@ -280,6 +280,78 @@ fn source_updates_preserve_origin_custom_rules_and_binary() {
 }
 
 #[test]
+fn reviewed_application_files_follow_the_selected_example_graph() {
+    use codecraft::util::{digest, read};
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let path = app.to_str().unwrap();
+    let (code, report) = run(&[
+        "new",
+        "--target",
+        "esp-idf/reterminal-sticky",
+        "--example",
+        "epd_hello",
+        "--output",
+        path,
+    ]);
+    assert_eq!(code, 0, "{report}");
+    let lock = app.join("codecraft.lock");
+    let original = read(&lock).unwrap();
+    let example = "devices/reterminal-sticky/targets/examples/epd_hello";
+    let main = app.join(example).join("main");
+    let relock = || {
+        let (code, report) = run(&["lock-project", path]);
+        assert_eq!(code, 0, "{report}");
+        let updated = read(&lock).unwrap();
+        assert_eq!(updated["origin"], original["origin"]);
+        assert_eq!(run(&["verify-project", path]).0, 0);
+        updated
+    };
+    let names = ["phrases.c", "phrases.h", "render.cpp", "render.hpp"];
+    for name in names {
+        fs::write(main.join(name), format!("// {name}\n")).unwrap();
+    }
+    assert_ne!(run(&["verify-project", path]).0, 0);
+    let added = relock();
+    let graph = &added["dependency_graph"];
+    for name in names {
+        let key = format!("{example}/main/{name}");
+        let hash = digest(&main.join(name)).unwrap();
+        assert_eq!(added["files"][&key], hash);
+        assert_eq!(graph["files"][&key], hash);
+        assert_eq!(graph["edges"][&key], serde_json::json!([]));
+        assert!(graph["edges"][example]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry == key.as_str()));
+    }
+    fs::write(main.join("phrases.h"), b"// revised\n").unwrap();
+    assert_ne!(run(&["verify-project", path]).0, 0);
+    let edited = relock();
+    assert_ne!(edited["source_digest"], added["source_digest"]);
+    fs::rename(main.join("render.cpp"), main.join("screen.cpp")).unwrap();
+    fs::remove_file(main.join("render.hpp")).unwrap();
+    assert_ne!(run(&["verify-project", path]).0, 0);
+    let moved = relock();
+    for files in [&moved["files"], &moved["dependency_graph"]["files"]] {
+        assert!(files[format!("{example}/main/screen.cpp")].is_string());
+        for old in ["render.cpp", "render.hpp"] {
+            assert!(files.get(format!("{example}/main/{old}")).is_none());
+        }
+    }
+    #[cfg(unix)]
+    {
+        let external = temp.path().join("external.h");
+        fs::write(&external, b"// not an application input\n").unwrap();
+        std::os::unix::fs::symlink(&external, main.join("redirect.h")).unwrap();
+        assert_ne!(run(&["lock-project", path]).0, 0);
+        assert_eq!(read(&lock).unwrap(), moved);
+    }
+}
+
+#[test]
 fn rejects_unsafe_output_and_unknown_selection() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");

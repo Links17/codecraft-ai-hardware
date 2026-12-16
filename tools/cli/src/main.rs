@@ -15,19 +15,34 @@ struct Args {
     command: Commands,
 }
 #[derive(clap::Args)]
+#[command(group=clap::ArgGroup::new("mode").args(["auto","plan","apply"]).required(true))]
 #[command(group=clap::ArgGroup::new("trust").args(["index","sha256"]).multiple(false))]
+#[command(group=clap::ArgGroup::new("pin_source").args(["archive","kit"]))]
+#[command(group=clap::ArgGroup::new("plan_inputs")
+    .args(["archive","base","index","signature","public_key","channel","min_generation"])
+    .multiple(true))]
 struct SetupArgs {
-    #[arg(default_value = ".")]
-    path: PathBuf,
-    #[arg(long, value_parser = ["lite"])]
-    backend: String,
-    #[arg(long, conflicts_with="apply", required_unless_present="apply", requires_all=["archive","trust"])]
+    /// Application directory. Defaults to the current directory.
+    path: Option<PathBuf>,
+    /// Named alternative to the positional application directory.
+    #[arg(long, conflicts_with = "path")]
+    project: Option<PathBuf>,
+    /// Check a bound Lite project or install its exact pinned kit profile offline.
+    #[arg(long, conflicts_with_all=["backend","plan_inputs","plan_sha256"])]
+    auto: bool,
+    /// Local offline kit directory. Pin its kit.json with --sha256.
+    #[arg(long, requires_all=["auto","sha256"], conflicts_with_all=["plan","apply"])]
+    kit: Option<PathBuf>,
+    #[arg(long, value_parser = ["lite"], required_unless_present = "auto")]
+    backend: Option<String>,
+    #[arg(long, requires_all=["archive","trust"], conflicts_with = "plan_sha256")]
     plan: bool,
-    #[arg(long, requires = "plan_sha256", conflicts_with_all=["archive","sha256","base","index","signature","public_key","channel","min_generation"])]
+    #[arg(long, requires = "plan_sha256", conflicts_with_all=["plan_inputs","sha256"])]
     apply: bool,
     #[arg(long, requires = "plan")]
     archive: Option<PathBuf>,
-    #[arg(long, requires = "plan")]
+    /// Trusted SHA-256 of the archive (--plan) or kit.json (--auto).
+    #[arg(long, requires = "pin_source", conflicts_with_all=["signature","public_key","channel","min_generation"])]
     sha256: Option<String>,
     #[arg(long, requires = "plan")]
     base: Option<PathBuf>,
@@ -48,7 +63,18 @@ struct SetupArgs {
 impl SetupArgs {
     fn run(self) -> Result<J> {
         use codecraft::{lite_auth::Auth, lite_setup};
-        let root = self.path.canonicalize()?;
+        let project = self
+            .project
+            .or(self.path)
+            .unwrap_or_else(|| PathBuf::from("."));
+        if self.auto {
+            return codecraft::lite_auto::setup(
+                &project,
+                self.kit.as_deref(),
+                self.sha256.as_deref(),
+            );
+        }
+        let root = project.canonicalize()?;
         if self.apply {
             return lite_setup::apply(&root, &self.plan_sha256.context("Expected --plan-sha256")?);
         }
@@ -75,7 +101,7 @@ impl SetupArgs {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Plan or apply a local, pinned installation for this application.
+    /// Prepare a verified local Lite installation for this application.
     Setup(Box<SetupArgs>),
     /// Experimental local SDK capture, distribution and offline native builds.
     Lite {
@@ -149,6 +175,12 @@ enum Commands {
     /// Build a locked application. JSON reports native status, elapsed time and log paths.
     BuildProject {
         path: PathBuf,
+        /// Produce and verify a factory image after a successful build. Never flash.
+        #[arg(long, value_parser = ["factory"])]
+        firmware: Option<String>,
+        /// New release directory. Defaults to a fresh .codecraft/factory-<timestamp>.
+        #[arg(long, requires = "firmware")]
+        output: Option<PathBuf>,
     },
     Package {
         path: PathBuf,
@@ -347,9 +379,36 @@ fn run(mut a: Args) -> Result<(J, i32)> {
             };
             (lock, 0)
         }
-        Commands::BuildProject { path } => {
-            let v = project::build(&path)?;
+        Commands::BuildProject {
+            path,
+            firmware,
+            output,
+        } => {
+            let root = path.canonicalize()?;
+            if let Some(out) = &output {
+                ensure!(
+                    !out.try_exists()? && !out.is_symlink(),
+                    "Output must be new"
+                );
+            }
+            let mut v = project::build(&root)?;
             let code = code(&v["results"])?;
+            if firmware.is_some() && code == 0 {
+                ensure!(
+                    v["ok"] == true && !arr(&v["results"])?.is_empty(),
+                    "No successful build to release"
+                );
+                let out = match output {
+                    Some(out) => out,
+                    None => {
+                        let id = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)?
+                            .as_nanos();
+                        root.join(".codecraft").join(format!("factory-{id}"))
+                    }
+                };
+                v["firmware"] = codecraft::firmware::factory(&root, &out, &v)?;
+            }
             (v, code)
         }
         Commands::Package { path, output } => (project::package(&path, &output)?, 0),

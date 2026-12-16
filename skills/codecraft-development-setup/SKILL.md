@@ -19,7 +19,25 @@ For new ESP-IDF projects, check the reference AGENTS.md first-run instructions
 before installing a global CLI or Full SDK. For an eligible pinned Release kit,
 download and verify it as directed there. Use its bundled executable and the
 [offline kit workflow](../../docs/development/application-workflow.md#use-a-verified-offline-kit).
-Only list profiles for setup or planning. The first start compiles.
+For the pinned Mac preview, only list profiles for setup or planning.
+The first start compiles. That preview lacks `setup --auto` and builds
+application BINs only on Lite.
+
+For a supplied current local kit, verify the catalog against a trusted
+independent SHA-256 pin and the bundled executable against the catalog
+before running it. Use the verified CLI throughout. Check `setup --help`
+for `--auto` and `build-project --help` for `--firmware`. Match the exact
+Target, example and variant to the requested inputs and output. For a
+plan-first request stop before binding a project.
+
+- With setup in scope, select the pristine project from the verified kit or
+  an exact writable copy. Run
+  `codecraft setup --project <app> --auto --kit <kit> --sha256 <kit-json-pin>`
+  and `codecraft verify-project <app>`. Automatic setup works offline and
+  binds the selected SDK without compiling. It never installs Full.
+- For an installed Lite app, use `codecraft setup --project <app> --auto`
+  to check the existing binding. If a checkout lacks its installed SDK,
+  supply the matching kit and pin again. Preserve the existing lock.
 
 For a configured registry, follow the
 [signed template workflow](../../docs/development/application-workflow.md#esp-idf-lite)
@@ -34,9 +52,6 @@ on registry commands and Lite creation when limited to that cache.
 `codecraft.lock` already has `resolved_toolchain.backend` set to `lite`,
 verify the project and proceed to the build workflow. Skip Full SDK setup
 and `doctor`. Do not refresh the toolchain lock or fetch again for edits.
-
-For a supplied offline kit, use the same kit workflow with a writable copy,
-a trusted CLI and an independently obtained SHA-256 digest of `kit.json`.
 
 For a supplied local archive and matching existing export, plan with
 `codecraft setup --backend lite --plan --archive <file> --sha256 <trusted-pin>`.

@@ -25,9 +25,16 @@ Track the application in Git and use a feature branch.
 [first-run guide](docs/development/agent-client-setup.md#first-run-from-a-repository-link)
 before installing a CLI or SDK. On Apple Silicon, the agent can download and
 verify the [65.25 MB Mac preview](https://github.com/Links17/codecraft-ai-hardware/releases/tag/lite-macos-arm64-preview.1)
-for a matching ESP32-S3 example. It includes the CLI and needs no registry
-configuration. A display prototype and live weather retrieval have different
-requirements. Plan the data source before choosing the build environment.
+for a matching ESP32-S3 example. That published preview includes the CLI,
+needs no registry configuration and supports editing `main/main.c` to build
+an application BIN. Plan the data source before choosing a weather profile.
+Live weather needs more than a display prototype.
+
+**Need a flashable factory image?** Tell your agent the board and the
+desired output. If you have a [trusted local kit built with this checkout](docs/development/agent-client-setup.md#use-a-current-local-kit),
+the agent can set up its matching project and produce `firmware.bin` and
+`manifest.json` offline without installing full ESP-IDF. The published Mac
+preview lacks this workflow. Building an image leaves the device untouched.
 
 ## What you can do
 
@@ -65,7 +72,12 @@ codecraft new --backend lite --lite-config trust.json --target esp-idf/sensecap-
 codecraft build-project projects/watcher-touch
 ```
 
-Lite is experimental and supports edits to the example's existing `main/main.c`. For a variant profile, pass its exact `--variant` to `new`. To contribute a board package, follow the [Lite packaging Skill](skills/codecraft-development-lite-package/SKILL.md). For a Full project, configuration changes or additional sources, follow the steps below.
+Lite is experimental. With the current CLI and matching profile, keep
+`main/main.c` and add C files and headers beside it. Compiling `.cpp` requires
+a C++ enabled profile. Pass the exact `--variant` to `new` for a variant
+profile. See the [Lite scope](docs/development/application-workflow.md#esp-idf-lite)
+and [Lite packaging Skill](skills/codecraft-development-lite-package/SKILL.md).
+Use Full below for changes to configuration, BSP or component dependencies.
 
 ### 1. Get the repository and select your board for Full development
 

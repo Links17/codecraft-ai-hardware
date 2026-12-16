@@ -22,11 +22,13 @@ const SIGNED: [[&str; 2]; 5] = [
 ];
 
 // Help and syntax errors bypass the JSON envelope consumed by invoke().
-fn raw(dir: &Path, args: &[&str], exit: i32) -> std::process::Output {
+pub(super) fn raw(dir: &Path, args: &[&str], exit: i32) -> std::process::Output {
     let output = Command::new(env!("CARGO_BIN_EXE_codecraft"))
         .current_dir(dir)
         .args(args)
         .env_remove("IDF_PATH")
+        .env_remove("CODECRAFT_LITE_CONFIG")
+        .env("CODECRAFT_LITE_STORE", dir.join("isolated-store"))
         .env("PATH", dir.join("tools"))
         .env("PROBE_LOG", dir.join("probed"))
         .output()
@@ -74,6 +76,10 @@ fn setup_plan_requires_exactly_one_complete_verification_mode() {
     usage_error(dir, &PLAN);
     usage_error(dir, &[&PLAN[..5], SIGNED.as_flattened()].concat());
     usage_error(dir, &[pinned.as_slice(), SIGNED.as_flattened()].concat());
+    usage_error(
+        dir,
+        &[pinned.as_slice(), SIGNED[1..].as_flattened()].concat(),
+    );
     for pair in SIGNED {
         let mut incomplete = PLAN.to_vec();
         incomplete.extend(SIGNED.into_iter().filter(|other| *other != pair).flatten());

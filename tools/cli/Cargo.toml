@@ -22,6 +22,7 @@ clap = { version = "=4.6.0", features = ["derive"] }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.149"
 sha2 = "=0.10.9"
+md-5 = "=0.10.6"
 regex = "=1.12.3"
 walkdir = "=2.5.0"
 percent-encoding = "=2.3.2"
@@ -114,3 +115,19 @@ path = "../../tests/tools/cli/lite_install.rs"
 [[test]]
 name = "lite_registry_matrix"
 path = "../../tests/tools/cli/lite_registry_matrix.rs"
+
+[[test]]
+name = "lite_factory"
+path = "../../tests/tools/cli/lite_factory.rs"
+
+[[test]]
+name = "lite_partitions"
+path = "../../tests/tools/cli/lite_partitions.rs"
+
+[[test]]
+name = "lite_multi"
+path = "../../tests/tools/cli/lite_multi.rs"
+
+[[test]]
+name = "lite_store"
+path = "../../tests/tools/cli/lite_store.rs"

@@ -1,11 +1,12 @@
 //! One verified base and a set of independent, single-hop offline profiles.
 mod create;
-mod donor;
+pub(crate) mod donor;
 pub(crate) use donor::check_manifest as check_base_manifest;
 pub(crate) mod check;
 pub(crate) mod export;
 pub(crate) mod schema;
-mod start;
+mod select;
+pub(crate) mod start;
 mod zip;
 
 use crate::{lite_bundle, util::J};
@@ -141,6 +142,23 @@ pub enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Repack one board or exact profile as a standalone kit with its own base.
+    Select {
+        #[arg(long)]
+        kit: PathBuf,
+        #[arg(long)]
+        sha256: String,
+        /// Target ID (stack/board). Includes every profile for this Target by default.
+        #[arg(long)]
+        target: String,
+        /// Restrict the kit to this example. Specify its variant when applicable.
+        #[arg(long)]
+        example: Option<String>,
+        #[arg(long, requires = "example")]
+        variant: Option<String>,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Verify the pinned kit.json and list its profiles.
     List {
         #[arg(long)]
@@ -191,6 +209,21 @@ impl Command {
                 base,
                 output,
             } => create::run(&input, &base, &output),
+            Self::Select {
+                kit,
+                sha256,
+                target,
+                example,
+                variant,
+                output,
+            } => select::run(
+                &kit,
+                &sha256,
+                &target,
+                example.as_deref(),
+                variant.as_deref(),
+                &output,
+            ),
             Self::List { kit, sha256 } => {
                 let mut data = serde_json::to_value(schema::load(&checked_dir(&kit)?, &sha256)?)?;
                 data["status"] = json!("passed");

@@ -64,16 +64,16 @@ fn delta_profiles(input: &Path, base: &str) -> Result<impl Iterator<Item = Strin
     Ok(names.into_values())
 }
 
-fn pack_profile(
-    input: &Path,
+pub(super) fn pack_profile(
+    source: &Path,
+    package: &Path,
     name: &str,
     root: &Path,
     base: Option<&Path>,
     unpacked: &Path,
 ) -> Result<(String, Entry)> {
-    let dir = input.join(name);
-    let source = checked_dir(&dir.join("project"))?;
-    let package = checked_dir(&dir.join("package"))?;
+    let source = checked_dir(source)?;
+    let package = checked_dir(package)?;
     let app = project(root, name);
     let lock = export::copy(&source, &app)?;
     let target = s(&lock["target"])?;
@@ -136,6 +136,20 @@ pub(super) fn run(input: &Path, base: &str, output: &Path) -> Result<J> {
     let input = checked_dir(input)?;
     let output = destination(&input, output)?;
     let deltas = delta_profiles(&input, base)?;
+    assemble(&output, base, deltas, |name, root, parent, unpacked| {
+        let dir = input.join(name);
+        pack_profile(
+            &dir.join("project"),
+            &dir.join("package"),
+            name,
+            root,
+            parent,
+            unpacked,
+        )
+    })
+}
+
+pub(super) fn stage(output: &Path) -> Result<tempfile::TempDir> {
     #[cfg_attr(not(unix), expect(unused_mut))]
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
@@ -143,19 +157,32 @@ pub(super) fn run(input: &Path, base: &str, output: &Path) -> Result<J> {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(fs::Permissions::from_mode(0o700));
     }
-    let stage = builder.tempdir_in(output.parent().context("Missing kit parent")?)?;
+    builder
+        .tempdir_in(output.parent().context("Missing kit parent")?)
+        .context("Create private Lite kit staging directory")
+}
+
+/// Share the kit writer between captured SDKs and repacked selections.
+/// Reuse the same output verification directory for every delta.
+pub(super) fn assemble(
+    output: &Path,
+    base: &str,
+    deltas: impl Iterator<Item = String>,
+    pack: impl Fn(&str, &Path, Option<&Path>, &Path) -> Result<(String, Entry)>,
+) -> Result<J> {
+    let stage = stage(output)?;
     let root = stage.path().join("kit");
     fs::create_dir_all(root.join("packages"))?;
     fs::create_dir(root.join("examples"))?;
     let cli = root.join(format!("codecraft{}", env::consts::EXE_SUFFIX));
     fs::copy(env::current_exe()?, &cli)?;
     let donor = stage.path().join("base");
-    let (toolchain_id, full) = pack_profile(&input, base, &root, None, &donor)
-        .with_context(|| format!("Prepare kit base {base}"))?;
+    let (toolchain_id, full) =
+        pack(base, &root, None, &donor).with_context(|| format!("Prepare kit base {base}"))?;
     let mut profiles = BTreeMap::from([(base.to_owned(), full)]);
     let delta = stage.path().join("delta");
     for name in deltas {
-        let (id, entry) = pack_profile(&input, &name, &root, Some(&donor), &delta)
+        let (id, entry) = pack(&name, &root, Some(&donor), &delta)
             .with_context(|| format!("Prepare kit profile {name}"))?;
         ensure!(
             id == toolchain_id,
@@ -178,9 +205,12 @@ pub(super) fn run(input: &Path, base: &str, output: &Path) -> Result<J> {
     schema::load(&root, &kit_sha256)?;
     // Only the finished kit moves. The private staging guard owns all
     // verification trees and cleans up the entire attempt on failure.
-    tempfile::TempPath::try_from_path(root)?.persist_noclobber(&output)?;
+    tempfile::TempPath::try_from_path(root)?.persist_noclobber(output)?;
     Ok(
         json!({"status":"passed","kit_sha256":kit_sha256,"profile_count":kit.profiles.len(),
+        "target":kit.target,"base":kit.base,
+        "archive_bytes":kit.profiles.values().map(|p| p.archive_bytes).sum::<u64>(),
+        "installed_bytes":kit.profiles.values().map(|p| p.installed_bytes).sum::<u64>(),
         "output":output,"device_verification":"not_run"}),
     )
 }

@@ -1,6 +1,6 @@
 //! Both offline phases verify a private unpack without running its tools.
 //! Only apply publishes the tree or selects an existing verified installation.
-use crate::{firmware, lite, lite_auth, lite_bundle, util::*};
+use crate::{firmware, lite, lite_auth, lite_bundle, lite_store, util::*};
 use anyhow::{ensure, Context, Result};
 use serde_json::json;
 use std::{
@@ -63,7 +63,7 @@ pub(crate) fn absolute(path: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(crate) fn bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     lite_bundle::regular(path)?
         .take(limit + 1)
@@ -122,7 +122,9 @@ fn evaluate(
         .transpose()?;
     let archive = absolute(archive)?;
     let base = base.map(absolute).transpose()?;
-    let reserved = |path: &Path| path == root.join(PLAN) || path == receipt;
+    let reserved = |path: &Path| {
+        path == root.join(PLAN) || path == receipt || path == root.join(lite_store::RECORD)
+    };
     ensure!(!reserved(&archive), "Reserved setup path");
     let pin = match &trust {
         Trust::Pin(pin) => *pin,
@@ -270,9 +272,19 @@ pub fn apply(root: &Path, plan_sha256: &str) -> Result<J> {
         "Setup inputs changed or plan expired"
     );
     if data["cache_hit"] == false {
+        // Deduplicate only after both trust checks. Reusing a workspace cache
+        // above never requires the store and never modifies existing files.
+        let record = root.join(lite_store::RECORD);
+        ensure!(
+            !record.is_symlink() && (!record.try_exists()? || record.is_file()),
+            "Invalid Lite store record"
+        );
+        let stats = lite_store::share(&root, &stage, s(&data["manifest_sha256"])?, base)
+            .context("Lite sharing failed. Choose a private absolute CODECRAFT_LITE_STORE directory or set CODECRAFT_LITE_STORE='' to disable sharing")?;
         let package = Path::new(s(&data["package"])?);
         fs::create_dir_all(root.join(".codecraft/lite-sdk"))?;
         TempPath::try_from_path(stage)?.persist_noclobber(package)?;
+        publish(&record, &stats)?;
     }
     // Consume the reviewed plan before switching the active receipt. A write
     // failure leaves any previous selection intact and the verified SDK reusable.

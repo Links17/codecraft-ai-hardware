@@ -48,6 +48,18 @@ pub trait Adapter {
         self.build_probed(root, target, &self.probe(root, target)?)
     }
     fn build_probed(&self, root: &Path, target: &J, toolchain: &J) -> Result<Vec<J>>;
+    fn lite_image_layout(
+        &self,
+        _root: &Path,
+        _target: &J,
+        _device: &J,
+        _package: &Path,
+        _receipt: &J,
+    ) -> Result<J> {
+        Err(unsupported(
+            "Lite factory images are unavailable for this platform",
+        ))
+    }
     fn image_layout(
         &self,
         _root: &Path,

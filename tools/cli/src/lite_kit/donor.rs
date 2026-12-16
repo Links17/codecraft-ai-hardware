@@ -47,7 +47,7 @@ pub(crate) fn check_manifest(path: &Path, kit: &Kit, base: &Entry) -> Result<()>
     Ok(())
 }
 
-pub(super) fn with_base(
+pub(crate) fn with_base(
     root: &Path,
     kit: &Kit,
     name: &str,

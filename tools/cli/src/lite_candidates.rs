@@ -5,7 +5,7 @@ use anyhow::{ensure, Result};
 use serde_json::json;
 use std::{collections::BTreeSet, path::Path};
 
-pub fn list(root: &Path, target: Option<&str>) -> Result<J> {
+pub fn list(root: &Path, target: Option<&str>, interfaces: &[String]) -> Result<J> {
     let catalog = Catalog::load(root)?;
     if let Some(id) = target {
         catalog.target(id)?;
@@ -13,6 +13,8 @@ pub fn list(root: &Path, target: Option<&str>) -> Result<J> {
     let mut profiles = vec![];
     let mut rejected = vec![];
     let mut names = BTreeSet::new();
+    let required: BTreeSet<_> = interfaces.iter().map(String::as_str).collect();
+    ensure!(!required.contains(""), "Empty interface name");
     for (id, manifest) in &catalog.targets {
         if target.is_some_and(|filter| filter != id) {
             continue;
@@ -30,6 +32,22 @@ pub fn list(root: &Path, target: Option<&str>) -> Result<J> {
                 None => format!("{board}--{example}"),
             };
             let mut row = json!({"target":id, "example":example, "variant":variant});
+            if !required.is_empty() {
+                // Filter the exported example, not the board-wide union. A display
+                // example and a separate sensor example cannot be linked together.
+                let available = arr(&selected["interfaces"])?
+                    .iter()
+                    .map(|item| s(&item["id"]))
+                    .collect::<Result<BTreeSet<_>>>()?;
+                let missing: Vec<_> = required.difference(&available).copied().collect();
+                row["interfaces"] = json!(available);
+                if !missing.is_empty() {
+                    row["reason"] = json!("Required interfaces missing from this profile");
+                    row["missing_interfaces"] = json!(missing);
+                    rejected.push(row);
+                    continue;
+                }
+            }
             let eligible = adapter
                 .lite_candidate(&selected, &inputs)
                 .and_then(|()| schema::check_identity(&profile, id, &example, variant, false));

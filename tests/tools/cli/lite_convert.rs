@@ -9,6 +9,9 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 
+#[path = "lite_cases/partition_table.rs"]
+mod partition_table;
+
 // ESP-IDF 6.0.2 components/esptool_py/Kconfig.projbuild maps both DIO and
 // QIO choices to "dio" for elf2image. Size/speed bytes are explicit fixture
 // values from components/bootloader_support/include/esp_app_format.h.
@@ -165,6 +168,7 @@ fn layout(build: &Path, flash: Flash, capacity: u32) -> Result<()> {
     bytes[..2].copy_from_slice(&[0xaa, 0x50]);
     bytes[4..8].copy_from_slice(&0x10000u32.to_le_bytes());
     bytes[8..12].copy_from_slice(&capacity.to_le_bytes());
+    bytes[12..19].copy_from_slice(b"factory");
     fs::write(build.join(TABLE), bytes)?;
     Ok(())
 }
@@ -258,11 +262,48 @@ fn encodes_native_flash_settings_and_bounds_every_partition() -> Result<()> {
         table[32..64].fill(0);
         table[32..36].copy_from_slice(&[0xaa, 0x50, 1, 2]);
         table[36..40].copy_from_slice(&(capacity + 0x10000).to_le_bytes());
-        table[40..44].copy_from_slice(&4096u32.to_le_bytes());
+        // Keep the label and writable NVS minimum valid to isolate the range error.
+        table[40..44].copy_from_slice(&0x3000u32.to_le_bytes());
+        table[44..47].copy_from_slice(b"nvs");
         fs::write(build.join(TABLE), table)?;
         reject_layout(build, &args, &image, "data partition beyond flash")?;
     }
     Ok(())
+}
+
+#[test]
+fn replay_checks_partition_digest_and_selected_app_address() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let build = tmp.path();
+    layout(build, DIO, 0x100000)?;
+    fs::write(build.join("app.elf"), elf(0xb000))?;
+    let table = partition_table::single_app();
+    fs::write(build.join(TABLE), &table)?;
+    let args = argv(DIO);
+    let mut sdk = read(&build.join(SDK))?;
+    sdk["PARTITION_TABLE_MD5"] = json!(true);
+    write(&build.join(SDK), &sdk)?;
+    convert::convert(build, "app", &args)?;
+    assert_eq!(binary::verify(build, "app")?["partition_size"], 0x100000);
+    let image = fs::read(build.join("app.bin"))?;
+    fs::remove_file(build.join("app.bin"))?;
+    sdk["PARTITION_TABLE_MD5"] = json!(false);
+    write(&build.join(SDK), &sdk)?;
+    reject_layout(build, &args, &image, "unexpected table digest")?;
+    // Without an explicit Kconfig selection replay must still check a present digest.
+    sdk.as_object_mut().unwrap().remove("PARTITION_TABLE_MD5");
+    write(&build.join(SDK), &sdk)?;
+    convert::convert(build, "app", &args)?;
+    binary::verify(build, "app")?;
+    fs::remove_file(build.join("app.bin"))?;
+    let mut corrupt = table;
+    corrupt[12] ^= 1;
+    fs::write(build.join(TABLE), corrupt)?;
+    reject_layout(build, &args, &image, "invalid table digest")?;
+    let shifted =
+        partition_table::seal(&[partition_table::row(0, 0, 0x20000, 0x100000, "factory")]);
+    fs::write(build.join(TABLE), shifted)?;
+    reject_layout(build, &args, &image, "wrong factory address")
 }
 
 // Keep the output absent during conversion so create_new cannot mask an

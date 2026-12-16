@@ -1,4 +1,4 @@
-//! ESP-IDF Lite profiles support exactly one editable C translation unit.
+//! ESP-IDF Lite profiles bind fixed SDK inputs to editable application sources.
 //! Native IDF remains the reference. Never fall back after an integrity error.
 pub mod binary;
 mod compiler;
@@ -8,6 +8,7 @@ pub mod headers;
 pub mod integrity;
 pub mod ldgen;
 pub mod link;
+pub mod object_cache;
 mod profile;
 mod replay;
 
@@ -79,6 +80,10 @@ pub(super) fn candidate(target: &J, inputs: &Graph) -> Result<()> {
 
 pub(super) fn capture(root: &Path, lock: &J, dest: &Path) -> Result<J> {
     let profile = Profile::new(root, lock)?;
+    ensure!(
+        profile.files.len() == 1,
+        "Lite capture requires the original single-source profile"
+    );
     let ex = profile.example;
     let build = profile.build_dir(root)?;
     let desc = read(&safe(&build, "project_description.json")?)?;
@@ -110,14 +115,14 @@ pub(super) fn capture(root: &Path, lock: &J, dest: &Path) -> Result<J> {
     let manifest = json!({"schema_version":MANIFEST_SCHEMA,"target":lock["target"],"example":ex,"variant":profile.variant,
         "fixed_digest":profile.fixed,
         "host":host(),"toolchain":tc,"cli":lock["cli"],"sdkconfig_sha256":digest(&config)?,
-        "source_sha256":digest(&profile.source)?,"reference":reference,
+        "source_sha256":profile.source_hash,"reference":reference,
         "recipe":{"compile":compile,"link":link,"image":image},"tree":tree});
     write(&dest.join("manifest.json"), &manifest)?;
     // A successful full receipt alone cannot prove the staged link recipe.
     // Rebuild from staged files only and reject any byte of divergence.
     let trial = tempfile::tempdir()?;
     let mut timings = object();
-    let actual = replay::compile(&profile, dest, &manifest, trial.path(), &mut timings)?;
+    let actual = replay::compile(&profile, dest, &manifest, trial.path(), &mut timings, None)?;
     ensure!(
         actual == reference,
         "Native replay differs from reference for {ex}. Full ELF {} BIN {}, Lite ELF {} BIN {}",
@@ -134,7 +139,7 @@ pub(super) fn capture(root: &Path, lock: &J, dest: &Path) -> Result<J> {
     )
 }
 
-fn pinned(package: &Path, pin: &str) -> Result<J> {
+pub(super) fn pinned(package: &Path, pin: &str) -> Result<J> {
     let path = package.join("manifest.json");
     ensure!(
         path.symlink_metadata()?.is_file() && fs::metadata(&path)?.len() <= 16 * 1024 * 1024,
@@ -164,7 +169,7 @@ fn validated(profile: &Profile, lock: &J, package: &Path, pin: &str) -> Result<(
         || manifest["fixed_digest"] != profile.fixed
     {
         return Err(unsupported(
-            "The Target, example, variant and fixed inputs outside main/main.c require a matching profile or explicit full build",
+            "The Target, example, variant and fixed inputs outside editable application sources require a matching profile or explicit full build",
         ));
     }
     integrity::verify(&package, &manifest["tree"]).context("Lite package integrity failure")?;
@@ -202,6 +207,11 @@ pub(super) fn inspect(
     let profile = Profile::new(root, lock)?;
     let (_, manifest) = validated(&profile, lock, package, pin)?;
     let mut selected = selection(lock, &manifest, pin);
+    if manifest["source_sha256"] == profile.source_hash {
+        // Also bind an unedited application to the producer's authenticated
+        // image at factory delivery, independently of the local build cache.
+        selected["reference_image"] = manifest["reference"].clone();
+    }
     if original {
         ensure!(
             manifest["source_sha256"] == profile.source_hash,
@@ -233,25 +243,13 @@ pub(super) fn build(root: &Path, lock: &J, package: &Path, pin: &str, previous: 
         ensure!(bound == &expected, "Lite toolchain differs from lock");
     }
     let mut timings = json!({"preflight":start.elapsed().as_millis()});
-    let key = identity(&json!([root, pin, lock]));
+    let key = crate::lite::build_key(root, pin, lock);
     let cache = root.join(".codecraft/lite");
     ensure!(!cache.is_symlink(), "Invalid Lite cache");
     fs::create_dir_all(&cache)?;
     // Keep a single BIN per pinned profile, even after thousands of edits.
     let bin = cache.join(format!("{pin}.bin"));
-    let hit = previous["schema_version"] == 1
-        && previous["backend"] == "lite"
-        && previous["status"] == "passed"
-        && previous["host"] == host()
-        && previous["cli"] == lock["cli"]
-        && previous["target"] == lock["target"]
-        && previous["example"] == ex
-        && previous.get("variant") == lock.get("variant")
-        && previous["manifest_sha256"] == pin
-        && previous["source_digest"] == lock["source_digest"]
-        && previous["toolchain"] == manifest["toolchain"]
-        && previous["key"] == key
-        && previous["bin"] == json!(bin)
+    let hit = crate::lite::matches_build(previous, lock, &manifest["toolchain"], pin, &key, &bin)
         && bin.try_exists()?;
     let verify_reference = |image: &J| -> Result<()> {
         if profile.source_hash == manifest["source_sha256"] {
@@ -268,7 +266,19 @@ pub(super) fn build(root: &Path, lock: &J, package: &Path, pin: &str, previous: 
         previous["image"].clone()
     } else {
         let work = tempfile::tempdir_in(&cache)?;
-        let image = replay::compile(&profile, &package, &manifest, work.path(), &mut timings)?;
+        let prior = if previous["manifest_sha256"] == pin {
+            previous
+        } else {
+            &J::Null
+        };
+        let image = replay::compile(
+            &profile,
+            &package,
+            &manifest,
+            work.path(),
+            &mut timings,
+            Some((root, prior)),
+        )?;
         verify_reference(&image)?;
         integrity::verify(&package, &manifest["tree"])
             .context("Lite package changed during compilation")?;
@@ -284,11 +294,19 @@ pub(super) fn build(root: &Path, lock: &J, package: &Path, pin: &str, previous: 
         digest(&bin)? == image["sha256"],
         "Published image digest mismatch"
     );
+    let objects = if hit {
+        previous["objects"].clone()
+    } else {
+        timings
+            .as_object_mut()
+            .and_then(|t| t.remove("objects"))
+            .unwrap_or_default()
+    };
     Ok(
         json!({"schema_version":1,"backend":"lite","status":"passed","target":lock["target"],"example":ex,
         "variant":profile.variant,
         "host":host(),"cli":lock["cli"],"source_digest":lock["source_digest"],"manifest_sha256":pin,
-        "toolchain":manifest["toolchain"],"key":key,"cache_hit":hit,"bin":bin,"image":image,"timings_ms":timings,
+        "toolchain":manifest["toolchain"],"key":key,"cache_hit":hit,"bin":bin,"image":image,"timings_ms":timings,"objects":objects,
         "device_verification":"not_run"}),
     )
 }

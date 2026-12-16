@@ -389,3 +389,32 @@ fn candidates_use_the_selected_catalog_and_report_ineligible_toolchains() {
     assert_eq!(rejected[0].get("variant"), Some(&Value::Null));
     assert!(rejected[0]["reason"].as_str().unwrap().contains("ESP32-S3"));
 }
+
+#[test]
+fn candidates_require_one_matching_interface_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut args = vec![
+        "lite",
+        "candidates",
+        "--target",
+        "esp-idf/reterminal-sticky",
+        "--interface",
+        "display",
+    ];
+    let result = invoke(tmp.path(), &args, true);
+    let profiles = result["data"]["profiles"].as_array().unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0]["example"], "epd_hello");
+    assert_eq!(profiles[0]["interfaces"], json!(["display"]));
+
+    args.extend(["--interface", "environment"]);
+    let result = invoke(tmp.path(), &args, true);
+    assert_eq!(result["data"]["profiles"], json!([]));
+    let rejected = result["data"]["rejected"].as_array().unwrap();
+    assert!(rejected
+        .iter()
+        .any(|p| p["example"] == "epd_hello" && p["missing_interfaces"] == json!(["environment"])));
+    assert!(rejected
+        .iter()
+        .any(|p| p["example"] == "sht4x" && p["missing_interfaces"] == json!(["display"])));
+}

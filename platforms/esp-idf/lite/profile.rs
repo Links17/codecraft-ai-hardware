@@ -3,7 +3,13 @@
 use crate::util::*;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+type ApplicationFiles = Vec<(String, String)>;
 
 pub(super) struct Profile<'a> {
     pub target: J,
@@ -11,7 +17,9 @@ pub(super) struct Profile<'a> {
     pub variant: Option<&'a str>,
     pub source: PathBuf,
     pub fixed: String,
-    pub source_hash: &'a str,
+    /// Editable basenames and locked digests, with main.c first.
+    pub files: ApplicationFiles,
+    pub source_hash: String,
 }
 
 fn identifier(name: &str) -> bool {
@@ -52,6 +60,90 @@ fn locked_file(root: &Path, lock: &J, name: &str) -> Result<PathBuf> {
         "Expected a locked regular file at {name}"
     );
     Ok(path)
+}
+
+/// The captured component declares one entry point. Extend its application
+/// archive only with explicitly locked, flat translation units and headers.
+/// Preserve the exact fixed digest of the original single-source package.
+fn application(
+    root: &Path,
+    lock: &J,
+    project: &str,
+    main: &Path,
+) -> Result<(ApplicationFiles, String)> {
+    let prefix = format!("{project}/main/");
+    let entry = format!("{prefix}main.c");
+    let mut editable = vec![("main.c".to_owned(), s(&lock["files"][&entry])?.to_owned())];
+    let mut seen = BTreeSet::from(["main.c".to_owned()]);
+    let mut extra = BTreeSet::new();
+    for item in fs::read_dir(main)? {
+        let item = item?;
+        let name = item
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("Invalid Lite application filename"))?;
+        ensure!(
+            item.file_type()?.is_file(),
+            "Expected a regular Lite application file: {name}"
+        );
+        if matches!(
+            name.as_str(),
+            "main.c" | "idf_component.yml" | "CMakeLists.txt" | ".DS_Store"
+        ) {
+            continue;
+        }
+        ensure!(
+            name.len() <= 96
+                && !name.starts_with('-')
+                && !ignored(&name)
+                && name.rsplit_once('.').is_some_and(
+                    |(stem, ext)| identifier(stem) && matches!(ext, "c" | "h" | "cpp" | "hpp")
+                ),
+            "Invalid Lite application filename: {name}"
+        );
+        ensure!(
+            seen.insert(name.to_ascii_lowercase()),
+            "Duplicate Lite application filename: {name}"
+        );
+        let relative = format!("{prefix}{name}");
+        locked_file(root, lock, &relative)?;
+        editable.push((name, s(&lock["files"][&relative])?.to_owned()));
+        extra.insert(relative);
+    }
+    editable[1..].sort_unstable();
+
+    // The full lock (including all extra files and edges) is still used for
+    // project verification, object inputs, final cache keys and receipts.
+    let mut graph = lock["dependency_graph"].clone();
+    let mut files = lock["files"].clone();
+    graph["files"][&entry] = J::Null;
+    files[&entry] = J::Null;
+    if !extra.is_empty() {
+        let edges = graph["edges"]
+            .as_object_mut()
+            .context("Missing graph edges")?;
+        for name in &extra {
+            ensure!(
+                edges
+                    .remove(name)
+                    .is_some_and(|v| v.as_array().is_some_and(Vec::is_empty)),
+                "Unexpected outgoing edge on Lite source: {name}"
+            );
+        }
+        let members = edges
+            .get_mut(project)
+            .and_then(J::as_array_mut)
+            .context("Missing example edges")?;
+        let mut pending = extra.clone();
+        members.retain(|v| !v.as_str().is_some_and(|k| pending.remove(k)));
+        ensure!(pending.is_empty(), "Missing Lite application edge");
+        for map in [&mut files, &mut graph["files"]] {
+            map.as_object_mut()
+                .context("Missing file inventory")?
+                .retain(|k, _| !extra.contains(k));
+        }
+    }
+    Ok((editable, identity(&json!([graph, files]))))
 }
 
 impl<'a> Profile<'a> {
@@ -95,20 +187,28 @@ impl<'a> Profile<'a> {
                 && selection_matches,
             "Lite Target, example, variant or toolchain differs from lock"
         );
-        // Only this translation unit may change between capture and replay.
-        let name = format!("{base}/examples/{example}/main/main.c");
+        let project = format!("{base}/examples/{example}");
+        let name = format!("{project}/main/main.c");
         let source = locked_file(&root, lock, &name)?;
-        let mut graph = lock["dependency_graph"].clone();
-        let mut files = lock["files"].clone();
-        graph["files"][&name] = J::Null;
-        files[&name] = J::Null;
+        let (files, fixed) = application(
+            &root,
+            lock,
+            &project,
+            source.parent().context("Missing main")?,
+        )?;
+        let source_hash = if files.len() == 1 {
+            files[0].1.clone()
+        } else {
+            identity(&json!(files))
+        };
         Ok(Self {
             target,
             example,
             variant,
             source,
-            source_hash: s(&lock["files"][&name])?,
-            fixed: identity(&json!([graph, files])),
+            files,
+            source_hash,
+            fixed,
         })
     }
 

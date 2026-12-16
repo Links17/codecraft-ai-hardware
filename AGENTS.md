@@ -90,11 +90,17 @@ require the user to name a backend, package, example or Skill.
 - When the user asks for a plan first, use the ideate workflow. Separate
   authorized environment preparation from implementation. Present the plan
   before creating an application, changing Git state or running a build.
-- For a matching new ESP32-S3 application on macOS arm64, prefer the pinned
-  Release kit in the guide when preparing the environment. Verify it and use
-  its bundled CLI for discovery and context. No registry or Full SDK is needed.
-  Respect explicit choices, configured trusted sources, offline restrictions
-  and existing project locks. Never silently install Full after a Lite failure.
+- Respect explicit choices, configured trusted sources, offline restrictions
+  and existing project locks. For new ESP32-S3 projects, match the application
+  inputs **and requested output** to the verified CLI and profile. Prefer a
+  supplied [current local kit](docs/development/agent-client-setup.md#use-a-current-local-kit)
+  when compatible. The pinned Mac preview in the guide remains an option for
+  single-file application BINs on macOS arm64. It lacks automatic setup and
+  Lite factory image support. Verify the kit before running its bundled CLI.
+- If no trusted profile fits, explain the missing capability and the expected
+  installation cost before selecting Full. Never silently install Full after
+  a Lite failure. A request for a flashable image stops at verified artifacts
+  unless the user also authorizes a device write.
 - For requested application version control, scope Git to the private application.
   Keep the reference checkout and downloaded kit out of application commits.
 

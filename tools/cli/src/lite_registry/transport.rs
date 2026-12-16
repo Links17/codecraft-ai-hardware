@@ -148,11 +148,7 @@ fn open(source: &str, relative: &str, offset: u64) -> Result<(Box<dyn Read>, u64
         }
         Source::Remote(agent) => {
             let url = format!("{}/{relative}", source.trim_end_matches('/'));
-            let timeout = if relative.starts_with("blobs/") {
-                1800
-            } else {
-                30
-            };
+            let timeout = if relative.ends_with(".ccl") { 1800 } else { 30 };
             let mut request = agent
                 .get(&url)
                 .timeout(Duration::from_secs(timeout))
@@ -199,7 +195,8 @@ pub(crate) fn download(
 ) -> Result<u64> {
     let digest = relative
         .strip_prefix("blobs/")
-        .and_then(|s| s.strip_suffix(".ccl"));
+        .unwrap_or(relative)
+        .strip_suffix(".ccl");
     ensure!(digest.is_some_and(valid_hex), "Invalid registry blob path");
     let offset = file.seek(SeekFrom::End(0))?;
     ensure!(

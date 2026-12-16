@@ -1,4 +1,4 @@
-//! Capture the single editable C translation unit. Preserve GCC argument order,
+//! Capture the reference C translation unit. Preserve GCC argument order,
 //! including response-file options and IDF's reproducible-build prefix maps.
 use crate::util::{arr, read, s, safe, strings};
 use anyhow::{bail, ensure, Context, Result};
@@ -241,6 +241,51 @@ pub fn stage(build: &Path, sdk: &Path, project: &Path, dest: &Path) -> Result<Ve
         }
     }
     validate(&args)?;
+    if super::compiler::has_cxx(dest) {
+        // The optional frontend must agree with the ABI of the captured
+        // libraries. Do not propagate arbitrary flags from a producer file.
+        let config = read(&safe(build, "config/sdkconfig.json")?)?;
+        let mut flags = inputs.flags("toolchain/cflags")?;
+        flags.push("-fno-rtti".to_owned());
+        let cxx_flags = fs::read_to_string(safe(build, "toolchain/cxxflags")?)?;
+        ensure!(
+            config["COMPILER_CXX_EXCEPTIONS"] == false
+                && config["COMPILER_CXX_RTTI"] == false
+                && shlex::split(&cxx_flags).as_ref() == Some(&flags),
+            "Lite C++ requires the IDF S3 toolchain with exceptions and RTTI disabled"
+        );
+        cpp_args(&args, dest)?;
+    }
+    Ok(args)
+}
+
+/// Derive the ESP-IDF v6.0.2 C++ dialect from the already validated C
+/// recipe (tools/cmake/build.cmake, root CMakeLists.txt, Kconfig and
+/// the generated toolchain/cxxflags). No caller-supplied extra flags.
+pub fn cpp_args(compile: &[String], package: &Path) -> Result<Vec<String>> {
+    validate(compile)?;
+    if !super::compiler::has_cxx(package) {
+        return Err(crate::util::unsupported(
+            "The selected Lite profile is C-only. Use a matching package captured with CODECRAFT_LITE_CXX=1 or explicitly select Full.",
+        ));
+    }
+    ensure!(
+        compile.iter().filter(|arg| *arg == "-std=gnu23").count() == 1,
+        "Expected the ESP-IDF v6.0.2 C dialect for Lite C++"
+    );
+    let mut args = Vec::with_capacity(compile.len() + 3);
+    for arg in compile {
+        match arg.as_str() {
+            "-specs={BUILD}/specs/picolibc.specs" => {
+                args.push(arg.clone());
+                args.push("-fno-rtti".to_owned());
+            }
+            "-std=gnu23" => args
+                .extend(["-std=gnu++26", "-fno-exceptions", "-fuse-cxa-atexit"].map(str::to_owned)),
+            "-Wno-old-style-declaration" | "-fzero-init-padding-bits=all" | "-fno-malloc-dce" => {}
+            _ => args.push(arg.clone()),
+        }
+    }
     Ok(args)
 }
 

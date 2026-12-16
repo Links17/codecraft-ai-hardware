@@ -1,4 +1,4 @@
-//! Prove that the generated linker script is independent of main.c before
+//! Prove that the generated linker script is independent of libmain.a before
 //! caching it. Unknown ldgen revisions and application-specific mappings need
 //! a full build. The consumer needs neither Kconfig nor a Python ldgen runtime.
 use crate::util::{hash, output};
@@ -202,9 +202,9 @@ pub fn stage(build: &Path, sdk: &Path, project: &Path, dest: &Path) -> Result<()
     Ok(())
 }
 
-pub fn generate(package: &Path, build: &Path, compiler: &Path) -> Result<()> {
-    // Require the current, non-thin, single-object application archive. The
-    // package contains no libmain.a and fresh replay directories have no script.
+pub fn generate(package: &Path, build: &Path, compiler: &Path, objects: &[String]) -> Result<()> {
+    // Verify the current, non-thin application archive against the exact
+    // ordered objects chosen from the lock. The package contains no libmain.a.
     let mut magic = [0; 8];
     fs::File::open(build.join(MAIN))?.read_exact(&mut magic)?;
     ensure!(
@@ -220,7 +220,11 @@ pub fn generate(package: &Path, build: &Path, compiler: &Path) -> Result<()> {
         cmd.env("SystemRoot", system);
     }
     let members = output(cmd.current_dir(build).args(["t", MAIN]))?;
-    ensure!(members == "main.c.obj", "Unexpected libmain.a members");
+    ensure!(
+        objects.first().is_some_and(|name| name == "main.c.obj")
+            && members.lines().eq(objects.iter().map(String::as_str)),
+        "Unexpected libmain.a members"
+    );
     let target = build.join(SCRIPT);
     fs::create_dir_all(target.parent().context("Missing linker script directory")?)?;
     fs::File::create_new(target)?.write_all(&fs::read(package.join("ldgen/sections.ld"))?)?;

@@ -29,11 +29,19 @@ separate acquisition from building.
   or digest failure blocks use of those bytes. Never lower the generation
   floor, reset trust, discard cache history or substitute another CLI to
   bypass a failure.
+- For an unrecognized `--auto` or `--firmware` flag, inspect the verified
+  bundled executable's help. The pinned Mac preview lacks both options.
+  Match the CLI and project to one trusted kit. Never replace the binary
+  inside an existing kit or install Full as a silent fallback.
 - For an existing Lite build, check `codecraft verify-project .`, the lock and
-  the first compiler error. Review and relock intended `main/main.c` edits
-  with `codecraft lock-project .`. For other changed inputs, explain why
-  Full or a matching new profile is needed. Preserve user changes and switch
-  only by explicit choice. Never report an earlier BIN after a failed attempt.
+  the first compiler error. Check the permitted source paths and C++ support
+  in the selected profile. Review and relock intended source edits with
+  `codecraft lock-project .`. For changes to fixed inputs, explain why Full
+  or a matching new profile is needed. Switch only by explicit choice.
+- If factory delivery fails, check the build result, current receipt, image
+  layout, digest and output path. Keep existing output directories intact.
+  Report the failed stage even if an application BIN was produced. Never
+  report an earlier BIN after a failed attempt.
 
 Reproduce the smallest failing check and classify environment, configuration, code, hardware, or source conflict. Read the declared Target and device context. Change one variable at a time and rerun the failed check. Missing tools are not unsupported hardware. Do not flash experimental fixes without the current session authorization.
 

@@ -151,7 +151,13 @@ fn matches_blob(path: &Path, blob: &Blob) -> Result<bool> {
     Ok(count == blob.bytes && format!("{:x}", hash.finalize()) == blob.sha256)
 }
 
-pub(crate) fn fetch(cache: &Path, source: &str, blob: &Blob, offline: bool) -> Result<Fetched> {
+pub(crate) fn fetch(
+    cache: &Path,
+    source: &str,
+    relative: &str,
+    blob: &Blob,
+    offline: bool,
+) -> Result<Fetched> {
     let pin = &blob.sha256;
     ensure!(
         valid_hex(pin) && (1..=lite_bundle::MAX_ARCHIVE).contains(&blob.bytes),
@@ -183,7 +189,7 @@ pub(crate) fn fetch(cache: &Path, source: &str, blob: &Blob, offline: bool) -> R
     let transferred = if start == blob.bytes {
         0
     } else {
-        transport::download(source, &format!("blobs/{pin}.ccl"), &mut file, blob.bytes)?
+        transport::download(source, relative, &mut file, blob.bytes)?
     };
     file.sync_all()?;
     drop(file);

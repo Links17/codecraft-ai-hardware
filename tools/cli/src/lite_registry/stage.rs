@@ -73,6 +73,7 @@ pub(crate) fn run(
     channel: &str,
     generation: u64,
     output: &Path,
+    flat: bool,
 ) -> Result<J> {
     schema::validate_channel(channel)?;
     ensure!(generation > 0, "Invalid Lite registry generation");
@@ -90,7 +91,11 @@ pub(crate) fn run(
     }
     let stage = builder.tempdir_in(output.parent().context("Missing registry parent")?)?;
     let release = stage.path().join("release");
-    let blobs = release.join("blobs");
+    let blobs = if flat {
+        release.clone()
+    } else {
+        release.join("blobs")
+    };
     fs::create_dir_all(&blobs)?;
     let prepare = |name: &str, entry: &Entry| {
         stage_profile(&root, name, entry, stage.path(), &blobs)
@@ -115,6 +120,7 @@ pub(crate) fn run(
         schema_version: 1,
         channel: channel.to_owned(),
         generation,
+        flat,
         kit,
         projects,
     };
@@ -124,6 +130,7 @@ pub(crate) fn run(
     TempPath::try_from_path(release)?.persist_noclobber(&output)?;
     Ok(json!({
         "status": "passed", "output": output, "index_sha256": hash(&bytes),
+        "flat": flat, "downloads": index.downloads(None),
         "kit_sha256": kit_sha256, "profile_count": index.projects.len(),
         "channel": channel, "generation": generation, "device_verification": "not_run",
     }))

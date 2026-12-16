@@ -4,6 +4,7 @@ pub mod config_schema;
 pub mod image;
 #[path = "lite/mod.rs"]
 pub mod lite;
+pub mod lite_partitions;
 // ESP-IDF command selection and identity. No SDK is needed until probe/build.
 use crate::{
     platform::{command_with_env, Adapter, BUILD_TIMEOUT},
@@ -48,6 +49,16 @@ impl Adapter for EspIdf {
         previous: &J,
     ) -> Result<J> {
         lite::build(root, lock, package, pin, previous)
+    }
+    fn lite_image_layout(
+        &self,
+        root: &Path,
+        target: &J,
+        device: &J,
+        package: &Path,
+        receipt: &J,
+    ) -> Result<J> {
+        image::lite_layout(root, target, device, package, receipt)
     }
     fn image_layout(
         &self,

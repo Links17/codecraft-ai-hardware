@@ -249,3 +249,111 @@ fn stage_rejects_unsafe_destinations_bad_pins_and_untracked_inputs_without_write
     stage(dir, &pin, "mismatch", false);
     assert_eq!(snapshot(dir), before);
 }
+
+#[test]
+fn signed_flat_assets_fetch_only_the_selected_project_and_its_sdk_chain() {
+    let registry = Registry::new();
+    let dir = registry.dir();
+    let nested = registry.index();
+    assert!(nested.get("flat").is_none());
+    let release = dir.join("release");
+    fs::rename(&release, dir.join("nested")).unwrap();
+    let result = invoke(
+        dir,
+        &[
+            "lite",
+            "registry",
+            "stage",
+            "--kit",
+            "kit",
+            "--kit-sha256",
+            &registry.pin,
+            "--channel",
+            "preview",
+            "--generation",
+            "2",
+            "--flat",
+            "--output",
+            "release",
+        ],
+        true,
+    );
+    let data = &result["data"];
+    assert_eq!(data["flat"], true);
+    let index = registry.index();
+    assert_eq!(index["flat"], true);
+    assert_eq!(index["kit"], nested["kit"]);
+    assert_eq!(index["projects"], nested["projects"]);
+    assert!(!release.join("blobs").exists());
+    registry.sign();
+
+    let (name, target, example, variant) = COLOR_BARS[1];
+    let base = COLOR_BARS[0].0;
+    let plan = &data["downloads"][name];
+    assert!(data["downloads"][base]["base"].is_null());
+    assert_eq!(plan["base"], data["downloads"][base]["sdk"]);
+    let list = [
+        "lite",
+        "registry",
+        "list",
+        "--config",
+        "trust.json",
+        "--target",
+        target,
+    ];
+    // Changing the storage layout must invalidate the detached signature.
+    let file = release.join("index.json");
+    let original = fs::read(&file).unwrap();
+    let mut changed = index.clone();
+    changed["flat"] = json!(false);
+    write(&file, &changed).unwrap();
+    let rejected = invoke(dir, &list, false);
+    assert!(rejected["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("signature"));
+    fs::write(file, original).unwrap();
+    let listed = invoke(dir, &list, true);
+    assert_eq!(listed["data"]["downloads"][name], *plan);
+    assert!(listed["data"]["downloads"].get(base).is_none());
+    assert!(!dir.join("cache/blobs").exists());
+
+    // Model a partial local release download. No other board or variant can
+    // be used to satisfy the selected delta, including its donor's template.
+    let partial = dir.join("partial");
+    fs::create_dir(&partial).unwrap();
+    for leaf in ["index.json", "index.sig"] {
+        fs::copy(release.join(leaf), partial.join(leaf)).unwrap();
+    }
+    let mut expected = 0u64;
+    for role in ["project", "base", "sdk"] {
+        let leaf = plan[role].as_str().unwrap();
+        assert!(!leaf.contains('/'));
+        let asset = release.join(leaf);
+        assert_eq!(format!("{}.ccl", digest(&asset).unwrap()), leaf);
+        expected += fs::copy(asset, partial.join(leaf)).unwrap();
+    }
+    assert_eq!(plan["bytes"], expected);
+    registry.source(partial.to_str().unwrap());
+    let mut fetch = vec![
+        "lite",
+        "registry",
+        "fetch",
+        "--config",
+        "trust.json",
+        "--target",
+        target,
+        "--example",
+        example,
+        "--variant",
+        variant.unwrap(),
+    ];
+    let fetched = invoke(dir, &fetch, true);
+    assert_eq!(fetched["data"]["blob_count"], 3);
+    assert_eq!(fetched["data"]["transferred_bytes"], expected);
+    fs::rename(partial, dir.join("disconnected")).unwrap();
+    fetch.push("--offline");
+    let offline = invoke(dir, &fetch, true);
+    assert_eq!(offline["data"]["cache_hit"], true);
+    assert_eq!(offline["data"]["transferred_bytes"], 0);
+}

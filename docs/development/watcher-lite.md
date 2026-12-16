@@ -1,20 +1,25 @@
 # ESP-IDF Lite for ESP32-S3
 
-Lite is an opt-in experiment for iterating on **one existing C file** in
-an exported application. A producer uses full ESP-IDF to build the example,
-including its selected BSP and components. A consumer can then edit
-`main/main.c`, compile it offline and link it against those libraries.
-The result is a native ESP-IDF application BIN. The package supplies the
-host tools for replay. The consumer needs neither an active SDK nor a
-WebAssembly runtime.
+Lite is an opt-in experiment for developing an exported ESP32-S3 application.
+A producer uses full ESP-IDF to build the example with its selected BSP and
+components. A consumer edits the application and uses the packaged compiler
+and fixed libraries offline. The updated CLI can also build and verify
+an unsigned, unencrypted factory BIN without installing ESP-IDF or Python.
+
+These instructions describe this checkout. Check the exact CLI digest and
+command help before use. The earlier Mac preview
+(`lite-macos-arm64-preview.1`) supports one editable C file and application
+BINs only. Obtain a freshly produced kit for the commands introduced here.
+Do not replace the executable inside a pinned kit.
 
 - **Using a kit** — [verify it and start a profile](#start-from-an-offline-kit).
 - **Creating a project from a signed registry** — [fetch one profile and build offline](lite-distribution.md).
 - **Using an exported project** — [install a standalone archive](#set-up-a-standalone-archive-in-three-steps).
 - **Producing a kit** — [run the comparison suite](#software-checks) or
   [capture a reference](#prepare-a-reference) and [assemble a kit](#create-a-local-kit).
-- **Changing the build or delivering a factory image** — [use full ESP-IDF](#switch-backends-and-recover).
-  Full remains the default for new projects.
+- **Delivering a factory image** — [build, merge and verify](firmware-images.md#build-and-deliver-a-project-in-one-command).
+- **Changing components or build settings** — [use full ESP-IDF](#switch-backends-and-recover).
+  Full remains the default for `codecraft new`.
 
 ## Profile scope
 
@@ -80,8 +85,32 @@ verified installed base or temporarily unpacks the base archive without
 changing the base project. Check `data.profile`, `data.target`, `data.example`,
 `data.variant`, `data.results[0].status`, `data.bin` and `data.image.sha256`.
 
-After a successful first build, edit only the selected example's existing
-`main/main.c`. For Watcher in the all-board kit this is
+For the updated CLI, setup can also select a profile directly from a pristine
+project lock without running an initial build. Use a fresh working kit from
+the previous verification step. The following example uses a Sticky profile
+in an all-board kit. Check the ID with `list` and use the actual directory.
+
+```sh
+KIT="$PWD"
+APP="$KIT/examples/reterminal-sticky--epd_hello"
+"$KIT/codecraft" setup --project "$APP" --auto --kit "$KIT" --sha256 "$KIT_SHA256"
+"$KIT/codecraft" verify-project "$APP"
+```
+
+This operation requires a local kit with the exact application inputs and
+CLI. A kit pin covers `kit.json`. Do not substitute the ZIP or archive pin.
+On a bound Lite project, omit both kit arguments to verify an existing
+installation. A source-only checkout can restore a missing SDK with the
+original matching kit and pin. Inspect `data.restored`, `data.cache_hit`,
+`data.installed_bytes` and `data.timings_ms.total`. Local setup has
+`data.download_bytes` equal to zero. Record the transfer separately.
+For a requested build and factory image, continue with
+`"$KIT/codecraft" build-project "$APP" --firmware factory`.
+
+### Edit and rebuild
+
+Edit the [selected application's sources](application-workflow.md#build-and-switch).
+For Watcher in the all-board kit the entry point is
 `examples/sensecap-watcher--touch_read/devices/sensecap-watcher/targets/examples/touch_read/main/main.c`.
 Review the change, then relock and rebuild that project offline.
 
@@ -152,22 +181,50 @@ codecraft lock-project . --toolchain --backend lite
 codecraft build-project .
 ```
 
-After reviewing a change to the existing `main/main.c`, use
+After reviewing an application edit, use
 `codecraft lock-project .` followed by `codecraft build-project .`. A source-only
 relock keeps the Lite selection. Inspect `data.backend`, the case and status
 in `data.results[0]`, and the current BIN digest after each build.
 
+### Storage and incremental builds
+
+On macOS, setup can share storage for verified SDK files of at least 64 KiB
+through copy-on-write clones. Each project keeps its own paths and can
+operate without the shared store after installation. Use an owner-only
+directory outside the project and its base, without symlinks. The default
+is `$HOME/.codecraft/store`.
+Override it with an absolute `CODECRAFT_LITE_STORE` path or set the variable
+to an empty string to disable sharing. Cross-volume installs and filesystems
+without cloning can require independent copies.
+
+Inspect `.codecraft/lite-store.json` for `inserted_bytes`, `reused_bytes`
+and `cloned_bytes`. A fresh `setup --auto` also reports these statistics in
+`data.store` when available. These are logical byte counts.
+Measure the filesystem separately for physical savings.
+The store is separate from the [registry cache](lite-distribution.md#cache-and-recovery)
+and from compiled objects. Do not delete a registry cache as a way of
+resetting a generation floor.
+
+In a multi-file application, edit a single translation unit and compare
+its [object cache counters](application-workflow.md#esp-idf-incremental-builds-and-agent-diagnostics)
+with the next build after changing a shared header. Keep unchanged BIN
+hits, recompiled files and complete builds separate in benchmark reports.
+
 ## Switch backends and recover
 
-Only the selected `devices/<board>/targets/examples/<example>/main/main.c`
-may change during Lite iteration. Use headers and symbols available in the
-captured composition. The staged compiler builds one C object and links
-with the Xtensa C++ driver. Use full ESP-IDF for another source file, C++
-compilation, new components or headers, BSP or dependency changes, compiler
-flags, RTTI, LTO, SDK configuration, partition changes or a new image layout.
+Retain `devices/<board>/targets/examples/<example>/main/main.c`. Add
+application files directly alongside it using the
+[portable file rules](application-workflow.md#build-and-switch). Compile
+`.cpp` helpers only with a [C++ capture](#prepare-a-reference). Use
+headers and symbols available in the captured composition. Adding a local
+header cannot make an uncaptured component available. Use Full for new
+components, changes to the BSP, dependency graph, compiler flags, RTTI,
+exceptions, LTO, SDK configuration, partitions or image layout.
 
 To switch a standalone project to full, activate the declared ESP-IDF
-environment, review the sources and tools, then run these commands from
+environment, register additional application source files explicitly in
+the private example's `main/CMakeLists.txt`, and review sources and tools.
+Then run these commands from
 the export root. For a kit, work in a separate export if you want to keep
 the original profile ready for `start`.
 
@@ -176,8 +233,8 @@ codecraft lock-project . --toolchain --backend full
 codecraft build-project .
 ```
 
-Use that successful full build for [factory image delivery](firmware-images.md).
-Lite produces only the application BIN. Starting a Lite build invalidates
+Follow [factory image delivery](firmware-images.md) with the matching
+backend. Starting a Lite build invalidates
 the previous build receipts in that project, including the full receipt.
 To switch back, use [standalone setup](#set-up-a-standalone-archive-in-three-steps)
 with a matching package. If the fixed inputs changed, make a new full build
@@ -187,7 +244,7 @@ and capture a new profile where supported. There is no automatic fallback.
 | --- | --- |
 | Wrong case or selection | Use `list` and select the exact entry. To change an Indicator assembly, start its separate profile or export it with the matching variant. Preserve the original lock and import history. |
 | Interrupted setup | Retry the same kit `start` for a matching interrupted setup. For a standalone archive, re-plan and review the new digest after expiry or any change. A different toolchain selection requires an explicit switch. |
-| Edited source or compile failure | Review and correct `main/main.c`, relock and rebuild. Discard any previous BIN as evidence for this attempt. Require a successful current receipt and matching digest. |
+| Edited source or compile failure | Review and correct the affected files under `main/`, relock and rebuild. Discard any previous BIN as evidence for this attempt. Require a successful current receipt and matching digest. |
 | Unexpected hash, missing base or damaged cache | Stop and preserve the failure. Restore a fresh verified kit or reinstall a matching archive and its exact base in a fresh export. Reapply reviewed source edits after verifying the original. |
 | Old kit, manifest or CLI | Keep v1 kits and archives with their original verified CLI. This CLI requires capture manifest v2 and reads only Kit v2 catalogs. Re-export, rebuild and recapture with one reviewed CLI to migrate. Regenerate archives, pins and any signed indexes. |
 
@@ -242,6 +299,14 @@ mkdir -p .codecraft
 codecraft lite capture projects/watcher-touch --output .codecraft/watcher-package
 ```
 
+For C++ helpers, set `CODECRAFT_LITE_CXX=1` on the producer's
+`codecraft lite capture` command. Set it for every profile sharing that
+compiler in a kit. Leave it unset for a smaller C-only package. A C++
+capture includes `cc1plus` and standard C++ headers. It retains the C entry
+point and uses a fixed C++ recipe without RTTI or exceptions. Test helper
+compilation and linkage on the consumer before claiming C++ support.
+The flag cannot add C++ tools to an existing consumer package.
+
 Retain the capture result's `data.sha256` as the trusted **manifest digest**.
 The package's `manifest.json` schema 2 requires `target`, `example` and
 `variant`, including an explicit `null` when the board has no variants.
@@ -252,7 +317,8 @@ Python tools to check the linker script. The
 [ldgen check](../../platforms/esp-idf/lite/ldgen.rs) accepts a known
 generator revision, rejects mappings specific to the application archive
 and compares regenerated output without that archive to the original. This
-limits script reuse to a single-object application with matching inputs.
+permits a consumer to rebuild the application archive with supported
+additional sources while keeping the captured component graph fixed.
 Capture also performs a trial replay from the staged files and checks the
 resulting ELF and application BIN hashes against the full build.
 
@@ -303,6 +369,10 @@ archive, manifest, reconstructed tree, original lock and reference BIN
 digests. Creation checks the packed files by reconstructing them locally.
 It does not run the consumer build or publish the kit.
 
+To deliver a smaller independent kit from a pristine multi-board kit,
+[select a board or profile](lite-distribution.md#select-a-board-or-profile)
+before creating its ZIP.
+
 ## Direct replay without project setup
 
 Use a separate consumer export from the same source and a shell without
@@ -315,7 +385,7 @@ codecraft new --target esp-idf/sensecap-watcher --example touch_read --output pr
 
 Apply the same reviewed settings as above to the new export. Set
 `MANIFEST_SHA256` from the trusted capture result. Run these two commands
-after preparing the export and again after each reviewed `main.c` change.
+after preparing the export and again after each reviewed application change.
 
 ```sh
 codecraft lock-project projects/watcher-edit
@@ -330,8 +400,9 @@ The receipt at `.codecraft/lite-receipt.json` inside the export includes
 Source review and the separate lock command fall outside that duration.
 Compare the output with the native build for the **same source**. Keep a
 separate record for each attempt. A failed build invalidates the comparison.
-The same [single-file limits and recovery steps](#switch-backends-and-recover)
-apply to direct replay.
+The same [source limits and recovery steps](#switch-backends-and-recover)
+apply to direct replay. For a factory bundle use installed project tools
+and `build-project` with the locked Lite selection.
 
 ## Move a package offline
 

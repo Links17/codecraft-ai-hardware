@@ -6,11 +6,13 @@ lets you prepare an offline build without downloading a kit for every board.
 For an air-gapped handoff with the CLI included, use a
 [Kit v2 ZIP](watcher-lite.md#start-from-an-offline-kit).
 
-Lite is experimental. It builds the application BIN after changes to the
-selected example's existing `main/main.c`. Full ESP-IDF remains the default
-for `codecraft new`. Choose Full for a custom `--brief` or `--skills`, more
-source files, configuration or dependency changes, and factory images.
-See [scope and recovery](watcher-lite.md#switch-backends-and-recover).
+Lite is experimental. Kits produced with the updated CLI support local
+[application sources](application-workflow.md#build-and-switch) and
+[factory images](firmware-images.md#build-and-deliver-a-project-in-one-command).
+Earlier preview downloads retain their original scope. Full ESP-IDF remains
+the default for `codecraft new`. Choose Full for a custom `--brief` or
+`--skills`, changes to build settings or dependencies, or capabilities
+missing from the profile. See [recovery](watcher-lite.md#switch-backends-and-recover).
 
 ## Create an application
 
@@ -133,7 +135,9 @@ Check `data.blobs` by role (`project`, `sdk`, optional `base`),
 The count excludes index and signature traffic. A complete hit requires
 the template and every required SDK archive.
 Allow disk space for compressed files, an unpacked base, temporary
-verification and each project's installed SDK.
+verification and each project's installed SDK. The optional
+[macOS store](watcher-lite.md#storage-and-incremental-builds) shares
+verified file content between projects independently of this transfer cache.
 
 | Situation | Action |
 | --- | --- |
@@ -153,12 +157,15 @@ compiler, source inputs and redistribution rights for each host.
 ```sh
 codecraft lite candidates
 codecraft lite candidates --target esp-idf/sensecap-watcher
+codecraft lite candidates --target esp-idf/reterminal-sticky --interface display
 codecraft context --target esp-idf/sensecap-watcher --example touch_read --task build
 ```
 
 `candidates` queries local Target declarations and platform eligibility.
 Inspect qualified IDs in `data.profiles` and reasons in `data.rejected`.
 Even with a Target filter, IDs include the board and any required variant.
+Repeat `--interface` to require all named interfaces in one example.
+Do not infer that two different profiles can be linked together.
 The [comparison matrix](watcher-lite.md#profile-scope) currently spans eight
 boards, 30 examples and 33 cases including both Indicator variants. Only
 `registry list` describes the available profiles in a signed release.
@@ -224,6 +231,40 @@ after [verifying the extracted ZIP](watcher-lite.md#verify-a-local-zip).
 Keep the ZIP digest separate from the catalog pin. A ZIP transfer and the
 signed registry below are independent delivery methods.
 
+### Select a board or profile
+
+A producer can prepare smaller self-contained ZIPs locally without
+recompiling the SDK. Start with a verified, pristine kit containing the
+desired Target. For example, on a multi-board kit that includes Sticky,
+choose a new output path outside the source kit.
+
+```sh
+STICKY="$WORK/sticky-display"
+codecraft lite kit select --kit "$KIT" --sha256 "$KIT_SHA256" \
+  --target esp-idf/reterminal-sticky --example epd_hello --output "$STICKY"
+```
+
+Omit `--example` to include every available example and variant for the
+chosen Target. For one variant-specific example, provide both `--example`
+and the exact `--variant`. Selection preserves profile IDs. When the
+original base is absent the first selected ID in lexical order becomes
+the base. The resulting kit contains everything required for its own
+deltas. Sending a single original delta would leave out that dependency.
+
+Check `data.source_kit_sha256`, `data.profile_count`, `data.base` and
+`data.archive_bytes` (SDK archives only). Set `STICKY_PIN` to the new
+`data.kit_sha256`. Record the ZIP digest separately.
+
+```sh
+codecraft lite kit check --kit "$STICKY" --sha256 "$STICKY_PIN"
+codecraft lite kit zip --kit "$STICKY" --sha256 "$STICKY_PIN" --output "$WORK/sticky-display.zip"
+```
+
+Verify a freshly extracted copy. Use the
+[offline setup procedure](application-workflow.md#install-from-a-kit-without-compiling)
+with its own pin and bundled CLI. Repacking can change an archive digest.
+Keep the original kit for projects already bound to that archive.
+
 ## Stage and sign locally
 
 Start with the pristine kit and its pin. Choose a new output directory
@@ -242,8 +283,24 @@ reviewed `data.index_sha256`. The [registry schema](../../tools/cli/src/lite_reg
 uses a version 1 index of at most 256 KiB containing a channel, generation,
 Kit v2 catalog and one project digest and size per profile. The channel
 starts with an ASCII letter or digit and allows letters, digits, dots,
-underscores and hyphens up to 64 characters. The client derives every object
-path as `blobs/<sha256>.ccl`. There is no CLI download in this layout.
+underscores and hyphens up to 64 characters. By default the client derives
+object paths as `blobs/<sha256>.ccl`. The registry carries no CLI download.
+
+For individual release assets, add `--flat` to the staging command before
+review and signing. The signed index then includes `flat: true` and each
+`<sha256>.ccl` sits beside `index.json` and its detached signature.
+The trust configuration stays the same. Staging writes local files only.
+For both layouts inspect `data.downloads[profile]` on `stage` or `list`.
+Each entry lists paths for `project`, `sdk` and `base` (null if unused).
+`bytes` totals the required cold archives for that profile, excluding
+registry metadata and the CLI.
+
+For a flat local source, keep the signed index and signature together with
+all listed archives for each desired profile. Use a directory source to
+populate the verified cache before passing `--offline`. Remote use requires
+a direct HTTPS mirror that satisfies the transfer rules above. A GitHub
+Release URL which redirects cannot serve as a live registry endpoint.
+Use a verified ZIP or an imported local directory in that case.
 
 For a disposable local trial only, create a fresh private seed in the
 workspace with `openssl rand -out "$WORK/trial.seed" 32` under the private
@@ -294,6 +351,12 @@ evidence of publication, remote availability or physical behavior.
 | M15 Contributor packaging | Produce single-board and mixed kits, including both Wio Tracker examples and both Indicator variants. Check every lock and digest, extract the actual ZIP and compare first and repeated builds. |
 | M16 Release process | Repeat qualification independently on native macOS arm64 and Windows x64. Review exact artifacts and signing identity before any separately authorized publication. |
 | M17 Compatibility and performance | Compare candidates with the current Target set. For each addition, exercise eligibility, mismatches, native comparison, signed creation and performance budgets. Keep new or rejected cases visible until qualified. |
+| M18 Factory delivery | Compare the complete Lite bundle against the native merger on identical inputs. Check stale build rejection and offline verification without installed ESP-IDF. |
+| M19 Selective delivery | Extract a standalone ZIP whose source profile required an external base. Compare exact input digests and first build. Check flat and nested staging with the intended trust policy. |
+| M20 Storage | Install twice into independent projects. Check logical clone counts, independent writes, changed cached bytes, fallback behavior and separate disk measurements. |
+| M21 Application files | Build additional C sources and headers, and C++ helpers on an opted-in profile. Reject unsupported components and profile drift. |
+| M22 Incremental builds | Separate full image hits from object reuse. Change a header and one translation unit independently, corrupt a cached object and check recovery. |
+| M23 Agent setup | Verify automatic setup from an exact project lock and trusted kit. Check mismatches, source-only checkout recovery and requested factory output. |
 
 ### Check the release locally
 

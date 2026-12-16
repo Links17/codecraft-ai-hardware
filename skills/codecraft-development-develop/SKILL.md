@@ -39,16 +39,20 @@ all boards or every workflow. A context result is not hardware verification.
 For a new ESP-IDF application, follow the reference AGENTS.md first-run
 instructions before installing tools. Honor an explicit Full choice.
 Prefer [Lite](../../docs/development/application-workflow.md#esp-idf-lite)
-when the host, requested functionality and profile match a trusted kit or
-configured source. Lite permits changes only to
-the selected example's existing `main/main.c`. Use Full for custom briefs,
-Skill selections, extra files, new dependencies, BSP or configuration changes
-and factory images. Keep an existing application's locked backend.
+when the host, requested functionality and output match a trusted profile.
+Keep an existing application's locked backend. For new projects, distinguish
+an application BIN from a complete factory image before installing tools.
+The pinned Mac preview supports single-file application BINs. Current kits
+can support factory images and multiple source files. Check the verified
+CLI's help and the selected profile. Use Full for custom briefs, explicit
+Skill selections, new dependencies, BSP or configuration changes.
 
 For a plan-first request, present the plan before implementation or a build.
 For the reference checkout's pinned preview, use the
 [offline kit workflow](../../docs/development/application-workflow.md#use-a-verified-offline-kit)
-with setup. It needs no preinstalled CLI or registry configuration.
+with setup. It needs no preinstalled CLI or registry configuration. For a
+supplied current local kit, follow the setup Skill to bind the exact project
+without compiling. Use the build Skill when a factory image is requested.
 
 For a signed registry template, follow these steps.
 
@@ -67,7 +71,13 @@ For a signed registry template, follow these steps.
 4. Check `data.backend`, `data.profile` and `data.path` on success. Read the
    export's rules, run discover and context from that project, then use
    `codecraft verify-project .`. Lite is already installed and locked.
-   Use `codecraft lock-project .` after reviewing edits to `main/main.c`.
+   Use `codecraft lock-project .` after reviewing supported source edits.
+
+With the current Lite CLI, keep `main/main.c` and place additional C files
+and local headers directly beside it. Compiling `.cpp` requires a profile
+captured with C++ support. Keep CMake, the component graph, SDK configuration
+and partitions fixed. Before an explicit move to Full, register any added
+translation units in the application's CMake source list.
 
 For Full (the default), use `new --target <id> --example <name> --output <new-path>`;
 prefer ignored projects/<name> inside the reference checkout and support explicit

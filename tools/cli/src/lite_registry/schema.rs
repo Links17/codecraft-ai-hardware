@@ -25,6 +25,10 @@ pub(crate) struct Index {
     pub schema_version: u32,
     pub channel: String,
     pub generation: u64,
+    // The layout is signed. An absent flag retains the directory layout and
+    // serializes to the same index bytes as an existing nested release.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flat: bool,
     #[serde(deserialize_with = "decode_kit")]
     pub kit: Kit,
     pub projects: BTreeMap<String, Blob>,
