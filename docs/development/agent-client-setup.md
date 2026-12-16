@@ -62,12 +62,11 @@ route before a large installation. Leave unresolved requirements open.
   when supplied and compatible. A per-board or single-profile kit can suffice.
   Check its bundled CLI's help after verification. A version string alone
   cannot establish which commands the kit supports.
-- For an application BIN on macOS arm64, use the [pinned Mac preview](#prepare-the-mac-preview)
-  when no other trusted source was selected and the new ESP32-S3 app fits
-  an example's captured headers, libraries and single `main/main.c`. No Lite
-  keyword, global CLI, Rust, IDF installation or `trust.json` is needed.
-  This route downloads one multi-device ZIP and installs only the selected
-  profile on first build.
+- On macOS arm64 with no other trusted source selected, use the
+  [pinned Mac preview](#prepare-the-mac-preview) for a matching ESP32-S3
+  project and output. The user need not name Lite. Both kits include the
+  CLI and support offline setup and factory images on eligible profiles.
+  No global CLI, Rust, full ESP-IDF installation or `trust.json` is required.
 - If the host, Target or scope does not fit, report the reason and explain
   the additional installation size before selecting Full. Follow the
   [normal workflow](application-workflow.md#esp-idf-lite) for an appropriate
@@ -76,10 +75,10 @@ route before a large installation. Leave unresolved requirements open.
 
 ### Use a current local kit
 
-Use a writable copy of a kit produced with the current source. The old
-Mac preview below does **not** provide these flags. Keep the pristine kit
-for recovery. Use its independently trusted `kit.json` SHA-256 as `PIN` and
-the absolute unpacked kit directory as `KIT`. Verify the archive before
+This workflow applies to Mac Lite Preview 2 and compatible local kits.
+Keep the pristine kit for recovery. Use its independently trusted
+`kit.json` SHA-256 as `PIN` and the absolute unpacked kit directory as
+`KIT`. Verify the archive before
 extracting it, then verify `kit.json` and the executable against the trusted
 catalog's `cli_sha256` before running it. Stop on a mismatch. Follow the
 [offline kit procedure](watcher-lite.md#start-from-an-offline-kit).
@@ -97,12 +96,15 @@ or `epd_hello`. Read the selected project's AGENTS.md, run discovery and
 context with the bundled CLI, and check the captured components against the
 goal. Stop before binding the application if the user asked for a plan first.
 
-For an authorized setup, use the pristine project or set `APP` to an
-exact copy. The CLI selects the matching profile from the project lock.
+For an authorized setup, copy the pristine project to a fresh workspace.
+Use a directory outside the kit. The CLI selects the matching profile
+from the project lock.
 This step installs locally without compiling or connecting to a board.
 
 ```sh
-APP="$KIT/examples/$PROFILE"
+WORK="$(mktemp -d "$HOME/CodeCraft-App.XXXXXX")"
+APP="$WORK/app"
+cp -R "$KIT/examples/$PROFILE" "$APP"
 "$CLI" setup --project "$APP" --auto --kit "$KIT" --sha256 "$PIN"
 "$CLI" verify-project "$APP"
 ```
@@ -113,103 +115,103 @@ cache reuse. When continuing an installed Lite app, `"$CLI" setup --project "$AP
 checks it offline. Follow the [portable workflow](application-workflow.md#esp-idf-lite)
 for supported edits. Run `"$CLI" lock-project "$APP"` after reviewing changes.
 Use `"$CLI" build-project "$APP"` for an application BIN. When the user
-requests a flashable factory image, use the following command instead.
+requests a flashable factory image, choose a new output directory for
+each build and run both commands.
 
 ```sh
-"$CLI" build-project "$APP" --firmware factory
+"$CLI" build-project "$APP" --firmware factory --output "$WORK/ready"
+"$CLI" firmware verify --root "$APP" "$WORK/ready"
 ```
 
-Require a successful exit, a passed build and `data.firmware.status` of
-`passed`. Report `firmware.bin` and `manifest.json` under `data.firmware.path`,
+Require both commands to succeed. Check for `passed` in the build
+result (`data.results[0].status`), the image status (`data.firmware.status`)
+and the independent verification result (`data.status`). Report
+`firmware.bin` and `manifest.json` under `data.firmware.path`,
 the digest and the write range. A factory image can overwrite persistent
 data, including settings. Report hardware testing separately. Never flash
 or publish on a build request.
 
 ### Prepare the Mac preview
 
-Use this procedure only with a trusted copy of these instructions and the
-[Links17 preview](https://github.com/Links17/codecraft-ai-hardware/releases/tag/lite-macos-arm64-preview.1).
-It uses a fixed download URL and independent pins from this checkout. The
-preview CLI has an ad hoc signature and no Apple notarization. Stop on a
-security prompt, download failure or digest mismatch. Report the failed step
-and keep system protections enabled.
+Use a trusted copy of this guide and [Links17 Mac Lite Preview 2](https://github.com/Links17/codecraft-ai-hardware/releases/tag/lite-macos-arm64-preview.2).
+The bundled CLI has an ad hoc signature and no Apple notarization. Stop
+on any security prompt, download failure or digest mismatch. Keep system
+protections enabled. Preview 1 lacks automatic setup and factory output.
+Keep existing projects paired with their locked CLI.
 
-Run from the reference root. For a cached ZIP, set `ARCHIVE` to its absolute
-path to skip the transfer. When offline, never enter the download branch.
-Stop if the local archive is missing. This block prepares a fresh workspace
-and lists profiles without compiling or modifying the reference checkout.
+Choose a single download. For reTerminal Sticky display development set
+`PROFILE=reterminal-sticky--epd_hello` to select the [display kit](https://github.com/Links17/codecraft-ai-hardware/releases/download/lite-macos-arm64-preview.2/CodeCraft-Lite-Sticky-Display-macOS-arm64.zip).
+Other matching profiles use the [multi-device kit](https://github.com/Links17/codecraft-ai-hardware/releases/download/lite-macos-arm64-preview.2/CodeCraft-Lite-macOS-arm64.zip), for example
+`PROFILE=sensecap-watcher--display_color_bars`. Check the actual components
+first. A display example alone does not provide live weather data.
+
+Set `PROFILE` in the shell and run this block from the reference root.
+To use an existing matching ZIP, set `ARCHIVE` to its absolute path.
+When offline, stop if that file is missing. The following block checks
+the archive before extraction and both the catalog and CLI before
+execution. It only lists profiles.
 
 ```sh
 (
   set -eu
   test "$(uname -s)" = Darwin && test "$(uname -m)" = arm64 || exit 1
   umask 077
+  case "${PROFILE:?Select a matching profile first}" in
+    reterminal-sticky--epd_hello)
+      URL=https://github.com/Links17/codecraft-ai-hardware/releases/download/lite-macos-arm64-preview.2/CodeCraft-Lite-Sticky-Display-macOS-arm64.zip
+      ZIP_SHA=9a64f8d3e4209c93af08b99c1fbbef0f09f134fdeb4ea312a67c19da310d0361
+      PIN=bcfbb03c000c29c7109cd9bd9e17ec4b6254a9604464cab9c10a33c287c60c04
+      ;;
+    *)
+      URL=https://github.com/Links17/codecraft-ai-hardware/releases/download/lite-macos-arm64-preview.2/CodeCraft-Lite-macOS-arm64.zip
+      ZIP_SHA=c573fd1205b3f3e0aca75e8033d3f3ef202e323a037ae82076034a49a9f16f2d
+      PIN=2e8946b8558b59b6067f7c34d6dce7efa944ee74d0192a0790cae5235d04f4a2
+      ;;
+  esac
   WORK="$(mktemp -d "$HOME/CodeCraft-Lite.XXXXXX")"
   cd "$WORK"
   if test -n "${ARCHIVE:-}"; then
     cp "$ARCHIVE" kit.zip
   else
-    curl -q --fail --location --proto '=https' --proto-redir '=https' --output kit.zip \
-      https://github.com/Links17/codecraft-ai-hardware/releases/download/lite-macos-arm64-preview.1/CodeCraft-Lite-macOS-arm64.zip
+    curl -q --fail --location --proto '=https' --proto-redir '=https' --retry 2 --output kit.zip "$URL"
   fi
-  printf '%s  %s\n' 8bef3c29878442567d343b13df12f45d52ece6bf0b2bbc7a5be537a3267f3e6d kit.zip | shasum -a 256 -c -
+  printf '%s  %s\n' "$ZIP_SHA" kit.zip | shasum -a 256 -c -
   unzip -q kit.zip -d kit
   cd kit
-  PIN=aaddf86d4d83a05cb49f2e6b45802172621b0b1f1a5d40c88e38d6873138d80c
-  printf '%s  %s\n' 716bd27f553ed661c53ecbbf9a5b191e6468db3d35107f08675c996f6b8d85e3 codecraft "$PIN" kit.json | shasum -a 256 -c -
+  printf '%s  %s\n' 5b8741614e3711581521955e5a90ad2575aa6edbad0bcd6fd1073751894eb46a codecraft "$PIN" kit.json | shasum -a 256 -c -
   printf 'KIT=%s\nPIN=%s\n' "$PWD" "$PIN"
   ./codecraft lite kit list --kit . --sha256 "$PIN"
 )
 ```
 
-Set `KIT` and `PIN` to the printed values in the agent's shell. Use the
-bundled CLI by absolute path from the reference root. For example, inspect
-Watcher without building anything.
+Set `KIT` and `PIN` to the printed values. Use the bundled CLI by absolute
+path. From the reference root, run discovery and context for the selected
+Target, example and variant. For example, to inspect Sticky before building:
 
 ```sh
-"$KIT/codecraft" discover --platform esp-idf
-"$KIT/codecraft" context --target esp-idf/sensecap-watcher --example display_color_bars --task ideate
+CLI="$KIT/codecraft"
+"$CLI" discover --platform esp-idf
+"$CLI" context --target esp-idf/reterminal-sticky --example epd_hello --task build
 ```
 
-Match the Target, example and variant exactly in `data.profiles`. Read the
-selected export's own AGENTS.md and bindings before relying on the pinned
-snapshot. Report any mismatch with the requested capabilities. **Stop here
-for a plan-first request.** The next command installs the profile and compiles.
+Match the exact profile in `data.profiles`. Read the selected export's
+AGENTS.md and bindings. Check its captured dependencies and report any
+missing capabilities. **Stop here for a plan-first request.**
 
 ### Implement the selected application
 
-These steps apply to the pinned Mac preview. Its bundled CLI builds the
-application BIN only on Lite. Use the current local flow above for an
-eligible Lite factory image.
+Follow [the local kit steps](#use-a-current-local-kit) with the verified
+`KIT`, `PIN` and selected `PROFILE`. For requested Git tracking, inspect
+the copied application's Git state and ignore rules. Initialize its own
+repository, record a reviewed baseline and create a branch before editing.
+Keep binaries, credentials, the SDK and other examples out of commits.
+Leave the reference branch unchanged and keep private applications local.
 
-When implementation and a build are in scope, use the actual profile ID.
-The following example assumes the Watcher display prototype was selected.
-
-```sh
-PROFILE=sensecap-watcher--display_color_bars
-APP="$KIT/examples/$PROFILE"
-"$KIT/codecraft" lite kit start --kit "$KIT" --sha256 "$PIN" --profile "$PROFILE"
-"$KIT/codecraft" verify-project "$APP"
-```
-
-Check `data.backend` is `lite`, the profile matches and the build status is
-`passed`. Keep the complete kit for recovery. For Git tracking, use the
-application directory as its own repository. Inspect existing Git state and
-ignore rules first. When requested, initialize version control in a fresh
-application, record the reviewed baseline and branch before editing. Keep
-the SDK, binaries, credentials and neighboring examples out of commits.
-Do not change the reference branch or publish the application.
-
-Modify only the existing `main/main.c` in the selected application example.
-Review the diff, then relock and rebuild with the same executable.
-
-```sh
-"$KIT/codecraft" lock-project "$APP"
-"$KIT/codecraft" build-project "$APP"
-```
-
-Report the workspace, backend, actual build result and remaining limits.
-For subsequent requests reopen `$APP` and use its existing lock. See the
+Keep `main/main.c`. Additional C sources and headers may live beside it
+within the [Lite scope](application-workflow.md#esp-idf-lite). Review
+changes before relocking. Report the workspace, backend, build result,
+verification and remaining limits. For subsequent work reopen the same
+application and keep its lock. See the
 [kit procedure](watcher-lite.md#start-from-an-offline-kit) for more examples.
 
 ## Prepare the workspace

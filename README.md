@@ -23,18 +23,19 @@ Track the application in Git and use a feature branch.
 
 **Agents** must read [AGENTS.md](AGENTS.md) and follow the
 [first-run guide](docs/development/agent-client-setup.md#first-run-from-a-repository-link)
-before installing a CLI or SDK. On Apple Silicon, the agent can download and
-verify the [65.25 MB Mac preview](https://github.com/Links17/codecraft-ai-hardware/releases/tag/lite-macos-arm64-preview.1)
-for a matching ESP32-S3 example. That published preview includes the CLI,
-needs no registry configuration and supports editing `main/main.c` to build
-an application BIN. Plan the data source before choosing a weather profile.
-Live weather needs more than a display prototype.
+before installing a CLI or SDK. For compatible ESP32-S3 projects on Apple
+Silicon, the agent can download **one** [Mac Lite Preview 2](https://github.com/Links17/codecraft-ai-hardware/releases/tag/lite-macos-arm64-preview.2)
+kit and [verify its hashes](docs/development/agent-client-setup.md#prepare-the-mac-preview)
+before running the bundled CLI. No registry configuration or full ESP-IDF
+installation is needed.
+
+- [Sticky display ZIP (33.76 MiB)](https://github.com/Links17/codecraft-ai-hardware/releases/download/lite-macos-arm64-preview.2/CodeCraft-Lite-Sticky-Display-macOS-arm64.zip) for reTerminal Sticky `epd_hello` only.
+- [Multi-device ZIP (62.43 MiB)](https://github.com/Links17/codecraft-ai-hardware/releases/download/lite-macos-arm64-preview.2/CodeCraft-Lite-macOS-arm64.zip) for 33 profiles across 8 devices, including Watcher and the other Sticky examples.
 
 **Need a flashable factory image?** Tell your agent the board and the
-desired output. If you have a [trusted local kit built with this checkout](docs/development/agent-client-setup.md#use-a-current-local-kit),
-the agent can set up its matching project and produce `firmware.bin` and
-`manifest.json` offline without installing full ESP-IDF. The published Mac
-preview lacks this workflow. Building an image leaves the device untouched.
+desired output. Matching profiles support offline setup and generation of
+`firmware.bin` and `manifest.json`. This leaves the device untouched. For
+live weather, plan the data source before choosing a display profile.
 
 ## What you can do
 

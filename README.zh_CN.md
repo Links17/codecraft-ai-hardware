@@ -22,15 +22,17 @@ CodeCraft AI Hardware 汇集设备知识、原生板级支持包（BSP）、示�
 
 **Agent** 必须先读 [AGENTS.md](AGENTS.md)，在安装 CLI 或 SDK 前执行
 [首次使用指引](docs/development/agent-client-setup.md#first-run-from-a-repository-link)。
-在 Apple 芯片的 Mac 上，如果有匹配的 ESP32-S3 示例，Agent 可以自行下载并校验
-[65.25 MB 的 Mac 内测包](https://github.com/Links17/codecraft-ai-hardware/releases/tag/lite-macos-arm64-preview.1)。
-这个已发布的内测包自带 CLI，无需配置下载源，支持修改 `main/main.c` 并生成应用 BIN。
-天气界面原型与联网获取实时天气的需求不同，应先明确数据来源再选择构建环境。
+在 Apple 芯片的 Mac 上开发匹配的 ESP32-S3 项目时，Agent 可以从
+[Mac Lite 内测版 2](https://github.com/Links17/codecraft-ai-hardware/releases/tag/lite-macos-arm64-preview.2) 选择**一个**开发包，
+[校验哈希](docs/development/agent-client-setup.md#prepare-the-mac-preview)后运行随包 CLI。
+无需配置下载源或安装完整 ESP-IDF。
+
+- [Sticky 显示包（33.76 MiB）](https://github.com/Links17/codecraft-ai-hardware/releases/download/lite-macos-arm64-preview.2/CodeCraft-Lite-Sticky-Display-macOS-arm64.zip) 仅适用于 reTerminal Sticky 的 `epd_hello`。
+- [多设备包（62.43 MiB）](https://github.com/Links17/codecraft-ai-hardware/releases/download/lite-macos-arm64-preview.2/CodeCraft-Lite-macOS-arm64.zip) 覆盖 8 款设备的 33 个配置，包括 Watcher 和 Sticky 的其他示例。
 
 **需要可烧录的出厂镜像？** 告诉 Agent 设备型号和交付目标即可。
-如果已有[使用当前仓库版本制作的可信本地包](docs/development/agent-client-setup.md#use-a-current-local-kit)，
-Agent 可以离线配置匹配的项目并生成 `firmware.bin` 和 `manifest.json`，无需安装完整 ESP-IDF。
-已发布的 Mac 内测包尚不支持这套流程。生成镜像不会写入设备。
+匹配的配置支持离线安装并生成 `firmware.bin` 和 `manifest.json`，不会写入设备。
+如果需要实时天气，请先明确数据来源再选择显示配置。
 
 ## 你可以做什么
 
