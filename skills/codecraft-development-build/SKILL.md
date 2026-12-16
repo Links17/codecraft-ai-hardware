@@ -29,8 +29,8 @@ supported sources and local headers directly alongside it. Compiling
 Report cache reuse separately from a fresh compile. The default Lite build
 produces an application BIN and invalidates prior Full build receipts.
 
-The pinned Mac preview only supports edits to `main/main.c` and application
-BINs on Lite. Check the verified CLI's help before requesting current
+Mac Preview 1 only supports edits to `main/main.c` and application BINs.
+For Preview 2, check the verified CLI's help before requesting current
 features. Explain unsupported inputs before switching. For an explicit
 switch to Full, register added translation units in the application's
 CMake source list, activate the matching ESP-IDF environment,
