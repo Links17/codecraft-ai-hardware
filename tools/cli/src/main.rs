@@ -173,14 +173,22 @@ enum Commands {
         backend: Option<String>,
     },
     /// Build a locked application. JSON reports native status, elapsed time and log paths.
+    #[command(group=clap::ArgGroup::new("factory_mode").args(["firmware","from_source"]).multiple(true))]
     BuildProject {
         path: PathBuf,
         /// Produce and verify a factory image after a successful build. Never flash.
         #[arg(long, value_parser = ["factory"])]
         firmware: Option<String>,
         /// New release directory. Defaults to a fresh .codecraft/factory-<timestamp>.
-        #[arg(long, requires = "firmware")]
+        #[arg(long, requires = "factory_mode")]
         output: Option<PathBuf>,
+        /// Resolve declarative native inputs with a trusted signed Lite catalog.
+        #[arg(long, requires = "backend")]
+        from_source: bool,
+        #[arg(long, requires = "from_source", value_parser = ["lite"])]
+        backend: Option<String>,
+        #[command(flatten)]
+        source: codecraft::platform::lite_source::Options,
     },
     Package {
         path: PathBuf,
@@ -383,7 +391,23 @@ fn run(mut a: Args) -> Result<(J, i32)> {
             path,
             firmware,
             output,
+            from_source,
+            backend: _,
+            source,
         } => {
+            if from_source {
+                ensure!(
+                    output
+                        .as_deref()
+                        .is_none_or(|p| p == std::path::Path::new("factory")),
+                    "Source mode writes a verified factory image to .codecraft/source/output"
+                );
+                return Ok((source.run(&path, false)?, 0));
+            }
+            ensure!(
+                source.is_empty(),
+                "Source options require --from-source --backend lite"
+            );
             let root = path.canonicalize()?;
             if let Some(out) = &output {
                 ensure!(

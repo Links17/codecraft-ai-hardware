@@ -78,7 +78,14 @@ Lite is experimental. With the current CLI and matching profile, keep
 a C++ enabled profile. Pass the exact `--variant` to `new` for a variant
 profile. See the [Lite scope](docs/development/application-workflow.md#esp-idf-lite)
 and [Lite packaging Skill](skills/codecraft-development-lite-package/SKILL.md).
-Use Full below for changes to configuration, BSP or component dependencies.
+For template changes to configuration, BSP or component dependencies, use
+Full below.
+
+For an existing reTerminal Sticky C project on Apple Silicon, the experimental
+[local Lite source build](docs/development/lite-source.md) can select a signed
+dependency set and compile the application's own sources and BSP. It requires a
+matching development CLI, local registry and trusted public key. The Preview 2
+ZIPs lack this workflow.
 
 ### 1. Get the repository and select your board for Full development
 

@@ -9,6 +9,7 @@ pub mod arduino;
 #[path = "../../../platforms/esp-idf/native.rs"]
 pub mod esp_idf;
 pub use esp_idf::lite::diagnostics as lite_diagnostics;
+pub use esp_idf::lite::source as lite_source;
 #[path = "../../../platforms/linux/native.rs"]
 pub mod linux;
 pub trait Adapter {

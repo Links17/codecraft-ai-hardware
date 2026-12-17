@@ -1,12 +1,12 @@
 //! Signed releases supply data to a separately trusted, matching CLI.
 //! List authenticates metadata only. Fetch and new resolve one exact tuple.
 mod auth;
-mod cache;
+pub(crate) mod cache;
 mod install;
 mod schema;
 mod stage;
 mod state;
-mod transport;
+pub(crate) mod transport;
 
 use crate::{
     lite_kit::Entry,

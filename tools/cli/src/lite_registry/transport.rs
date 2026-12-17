@@ -148,7 +148,11 @@ fn open(source: &str, relative: &str, offset: u64) -> Result<(Box<dyn Read>, u64
         }
         Source::Remote(agent) => {
             let url = format!("{}/{relative}", source.trim_end_matches('/'));
-            let timeout = if relative.ends_with(".ccl") { 1800 } else { 30 };
+            let timeout = if relative.ends_with(".ccl") || relative.ends_with(".zst") {
+                1800
+            } else {
+                30
+            };
             let mut request = agent
                 .get(&url)
                 .timeout(Duration::from_secs(timeout))
@@ -198,6 +202,21 @@ pub(crate) fn download(
         .unwrap_or(relative)
         .strip_suffix(".ccl");
     ensure!(digest.is_some_and(valid_hex), "Invalid registry blob path");
+    download_exact(source, relative, file, expected)
+}
+
+/// Source packs are flat assets. Do not widen the legacy blob path grammar.
+pub(crate) fn download_pack(
+    source: &str,
+    digest: &str,
+    file: &mut File,
+    expected: u64,
+) -> Result<u64> {
+    ensure!(valid_hex(digest), "Invalid registry pack digest");
+    download_exact(source, &format!("{digest}.zst"), file, expected)
+}
+
+fn download_exact(source: &str, relative: &str, file: &mut File, expected: u64) -> Result<u64> {
     let offset = file.seek(SeekFrom::End(0))?;
     ensure!(
         offset < expected && expected <= lite_bundle::MAX_ARCHIVE,

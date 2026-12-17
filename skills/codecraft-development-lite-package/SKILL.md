@@ -15,6 +15,13 @@ Windows x64 artifacts and results. Use a trusted `codecraft` executable
 whose SHA-256 matches the producer's. A matching version string alone is
 insufficient. Keep work in fresh private paths outside versioned source.
 
+For an experimental local source registry, follow
+`docs/development/lite-source.md` in the reference checkout. Capture only
+public neutral Full builds with `codecraft lite source-produce`. Keep private
+applications on the consumer side and the signing seed outside both the
+registry and version control. The kit and template procedures below use
+separate formats.
+
 - **Produce a board kit** from the reference checkout with the
   [native comparison procedure](references/producer.md). Check the full
   Target selection and compare each original and edited application BIN.

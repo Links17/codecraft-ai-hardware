@@ -17,6 +17,13 @@ and use `codecraft build-project .` after reviewing and explicitly locking
 intended application/toolchain changes. Do not run repository-wide static or
 reference Target validation for ordinary application edits.
 
+For an existing reTerminal Sticky C project selected for the experimental
+local Lite source workflow, follow `docs/development/lite-source.md` in the
+reference checkout. Use the matching development CLI and trusted local
+registry. Run `codecraft lite plan` with the pinned public key before
+`build-project --from-source`. Preserve any existing project lock.
+The following template workflow still applies to generated applications.
+
 Check `resolved_toolchain.backend` in codecraft.lock. For
 [ESP-IDF Lite](../../docs/development/application-workflow.md#esp-idf-lite),
 use the matching trusted CLI and installed project tools offline. A signed

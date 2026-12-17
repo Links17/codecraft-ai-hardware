@@ -105,6 +105,19 @@ impl Segment {
 }
 
 pub(super) fn encode(elf: &[u8], name: &str, params: &ImageParams) -> Result<Vec<u8>> {
+    encode_profile(elf, name, params, false)
+}
+
+pub(super) fn encode_source(elf: &[u8], name: &str, params: &ImageParams) -> Result<Vec<u8>> {
+    encode_profile(elf, name, params, true)
+}
+
+fn encode_profile(
+    elf: &[u8],
+    name: &str,
+    params: &ImageParams,
+    allow_rtc_fast: bool,
+) -> Result<Vec<u8>> {
     let (entry, parts) = sections(elf)?;
     let names = [
         ".flash.appdesc",
@@ -116,8 +129,13 @@ pub(super) fn encode(elf: &[u8], name: &str, params: &ImageParams) -> Result<Vec
         ".flash.text",
         ".rtc.force_slow",
     ];
+    let fast = allow_rtc_fast && parts.len() == names.len() + 2;
+    let extra = fast.then_some([".rtc.text", ".rtc.force_fast"]);
     ensure!(
-        parts.iter().map(|s| s.name).eq(names),
+        parts
+            .iter()
+            .map(|s| s.name)
+            .eq(names.into_iter().chain(extra.into_iter().flatten())),
         "Unsupported application ELF layout"
     );
     ensure!(
@@ -132,7 +150,13 @@ pub(super) fn encode(elf: &[u8], name: &str, params: &ImageParams) -> Result<Vec
     let dram = Segment::new(&parts[3..4], 0x3fc88000..0x3fd00000)?;
     let iram = Segment::new(&parts[4..6], 0x40370000..0x403e0000)?;
     let irom = Segment::new(&parts[6..7], 0x42000000..0x44000000)?;
-    let rtc = Segment::new(&parts[7..], 0x50000000..0x50002000)?;
+    let rtc = Segment::new(&parts[7..8], 0x50000000..0x50002000)?;
+    // ESP-IDF v6.0.2 components/soc/esp32s3/include/soc/soc.h,
+    // SOC_RTC_IRAM_LOW/HIGH. esptool 5 combines contiguous RTC fast
+    // sections into a separate segment following SOC_RTC_DATA.
+    let rtc_fast = fast
+        .then(|| Segment::new(&parts[8..], 0x600fe000..0x60100000))
+        .transpose()?;
 
     // ESP-IDF v6.0.2 components/esp_app_format/include/esp_app_desc.h.
     // The descriptor starts after the 24-byte image and 8-byte segment headers.
@@ -177,7 +201,7 @@ pub(super) fn encode(elf: &[u8], name: &str, params: &ImageParams) -> Result<Vec
     emit(&mut image, drom.addr, &drom.bytes)?;
     let irom_header = (image.len() - 24).next_multiple_of(PAGE) + 24;
     let mut placed = false;
-    for ram in [dram, iram, rtc] {
+    for ram in [dram, iram, rtc].into_iter().chain(rtc_fast) {
         let mut used = 0;
         if !placed {
             let remaining = irom_header - image.len();

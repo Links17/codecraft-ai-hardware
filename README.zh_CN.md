@@ -73,7 +73,11 @@ codecraft build-project projects/watcher-touch
 Lite 目前处于实验阶段。使用当前 CLI 和匹配的配置时，请保留 `main/main.c`，可在同目录下增加 C 源文件和头文件。
 编译 `.cpp` 需要启用 C++ 的配置包。如果所选配置包含硬件变体，请在 `new` 时传入精确的 `--variant`。
 详见 [Lite 支持范围](docs/development/application-workflow.md#esp-idf-lite)及 [Lite 打包 Skill](skills/codecraft-development-lite-package/SKILL.md)。
-需要修改配置、BSP 或组件依赖时，请按下面的 Full 流程操作。
+需要修改模板的配置、BSP 或组件依赖时，请按下面的 Full 流程操作。
+
+在 Apple Silicon Mac 上，已有的 reTerminal Sticky C 项目可以试用
+[Lite 本地源码构建](docs/development/lite-source.md)，自动选择已签名的依赖组合并编译项目自己的源码和 BSP。
+需要匹配的开发版 CLI、本地组件仓库和可信公钥。内测版 2 的 ZIP 包不包含此流程。
 
 ### 1. 使用 Full 开发时获取仓库并选择板卡
 

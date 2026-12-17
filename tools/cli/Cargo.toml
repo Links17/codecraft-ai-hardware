@@ -74,6 +74,10 @@ name = "configuration"
 path = "../../tests/tools/cli/configuration.rs"
 
 [[test]]
+name = "lite_source"
+path = "../../tests/tools/cli/lite_source.rs"
+
+[[test]]
 name = "lite"
 path = "../../tests/tools/cli/lite.rs"
 

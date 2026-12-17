@@ -386,7 +386,7 @@ fn read_array<const N: usize>(r: &mut impl Read) -> Result<[u8; N]> {
 
 // Both clone APIs use a checked, open donor and create independent files.
 // Never link into the base, even when the destination mode is identical.
-fn reuse_file(source: &Path, path: &Path, size: u64) -> Result<File> {
+pub(crate) fn reuse_file(source: &Path, path: &Path, size: u64) -> Result<File> {
     let donor = regular(source)?;
     let meta = donor.metadata()?;
     ensure!(meta.len() == size, "Incorrect Lite base file length");

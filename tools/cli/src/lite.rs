@@ -13,6 +13,14 @@ use std::{
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Resolve a source project's signed dependency selection without installing payloads.
+    Plan {
+        path: PathBuf,
+        #[command(flatten)]
+        source: platform::lite_source::Options,
+    },
+    /// Produce a signed local catalog from trusted, freshly built neutral projects.
+    SourceProduce(platform::lite_source::Producer),
     /// Inspect declared eligibility in the repository, independent of release availability.
     Candidates {
         #[arg(long)]
@@ -100,6 +108,8 @@ pub enum Command {
 impl Command {
     pub fn run(self, root: &Path) -> Result<J> {
         match self {
+            Self::Plan { path, source } => source.run(&path, true),
+            Self::SourceProduce(producer) => producer.run(),
             Self::Candidates { target, interface } => {
                 crate::lite_candidates::list(root, target.as_deref(), &interface)
             }

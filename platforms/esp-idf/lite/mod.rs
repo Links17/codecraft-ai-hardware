@@ -11,6 +11,7 @@ pub mod link;
 pub mod object_cache;
 mod profile;
 mod replay;
+pub mod source;
 
 use crate::util::*;
 use anyhow::{ensure, Context, Result};

@@ -133,7 +133,7 @@ pub(super) fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn stage(build: &Path, dest: &Path, name: &str) -> Result<Vec<String>> {
+pub(super) fn elf2image_args(build: &Path, name: &str) -> Result<Vec<String>> {
     check_name(name)?;
     let ninja = fs::read_to_string(safe(build, "build.ninja")?)?;
     // Never pass a Ninja shell command to the consumer. Capture only the
@@ -158,6 +158,11 @@ pub fn stage(build: &Path, dest: &Path, name: &str) -> Result<Vec<String>> {
         );
         *arg = format!("{{BUILD}}/{name}.{ext}");
     }
+    Ok(argv)
+}
+
+pub fn stage(build: &Path, dest: &Path, name: &str) -> Result<Vec<String>> {
+    let argv = elf2image_args(build, name)?;
     verify_image(build, name, Some(&argv))?;
     for input in ["flasher_args.json", "config/sdkconfig.json", TABLE, BOOT] {
         let from = safe(build, input)?;
@@ -193,11 +198,42 @@ pub(crate) fn flash_inputs(
     name: &str,
     argv: Option<&[String]>,
 ) -> Result<(ImageParams, [u32; 3])> {
+    ensure!(
+        cfg["PARTITION_TABLE_SINGLE_APP"] == true
+            && cfg.get("PARTITION_TABLE_CUSTOM").is_none_or(|v| v == false),
+        "Expected unsigned, unencrypted ESP32-S3 single app"
+    );
+    flash_roles(cfg, flash, name, argv)
+}
+
+/// Source-only callers separately regenerate the custom CSV and require an
+/// exact match with the producer's single-factory table. Stock captures
+/// still require the built-in SINGLE_APP choice above.
+pub(super) fn custom_flash_inputs(
+    cfg: &Value,
+    flash: &Value,
+    name: &str,
+    argv: &[String],
+) -> Result<(ImageParams, [u32; 3])> {
+    ensure!(
+        cfg["PARTITION_TABLE_SINGLE_APP"] == false
+            && cfg["PARTITION_TABLE_CUSTOM"] == true
+            && cfg["PARTITION_TABLE_MD5"] == true,
+        "Expected a custom partition table with MD5"
+    );
+    flash_roles(cfg, flash, name, Some(argv))
+}
+
+fn flash_roles(
+    cfg: &Value,
+    flash: &Value,
+    name: &str,
+    argv: Option<&[String]>,
+) -> Result<(ImageParams, [u32; 3])> {
     check_name(name)?;
     ensure!(
         flash["extra_esptool_args"]["chip"] == "esp32s3"
             && cfg["IDF_TARGET"] == "esp32s3"
-            && cfg["PARTITION_TABLE_SINGLE_APP"] == true
             && cfg["MMU_PAGE_SIZE"] == 65536
             && cfg.get("MMU_PAGE_MODE").is_none_or(|v| v == "64KB")
             && cfg["ESP_REV_MIN_FULL"] == 0
@@ -217,7 +253,6 @@ pub(crate) fn flash_inputs(
         "ESPTOOLPY_HEADER_FLASHSIZE_UPDATE",
         "ESPTOOLPY_OCT_FLASH",
         "BOOTLOADER_FLASH_DC_AWARE",
-        "PARTITION_TABLE_CUSTOM",
         "PARTITION_TABLE_SINGLE_APP_LARGE",
         "PARTITION_TABLE_TWO_OTA",
         "PARTITION_TABLE_TWO_OTA_LARGE",
@@ -329,22 +364,39 @@ fn verify_image(build: &Path, name: &str, capture: Option<&[String]>) -> Result<
             "Offline encoder differs from the producer image"
         );
     }
-    let (entry, sections) = convert::sections(&elf)?;
-    let elf_hash = Sha256::digest(&elf);
+    verify_application(&mut bin, &elf, name, &params, offset, capacity)
+}
+
+/// Validate the exact encoded bytes against the linked ELF and the partition
+/// capacity. A successful in-memory verification restores the ELF digest slot.
+pub(super) fn verify_application(
+    bin: &mut [u8],
+    elf: &[u8],
+    name: &str,
+    params: &ImageParams,
+    offset: u32,
+    capacity: u32,
+) -> Result<Value> {
+    ensure!(
+        bin.len() <= capacity as usize,
+        "Application image exceeds partition capacity"
+    );
+    let (entry, sections) = convert::sections(elf)?;
+    let elf_hash = Sha256::digest(elf);
     // ESP-IDF v6.0.2 components/bootloader_support/include/esp_app_format.h
     // and components/esp_app_format/include/esp_app_desc.h. Chip ID 9 is
     // ESP32-S3. The app descriptor starts in the first segment at byte 32.
     ensure!(
         bin.len() >= 32 + 256
-            && params.matches(&bin)
-            && word(&bin, 28)? >= 256
-            && word(&bin, 32)? == 0xabcd5432
+            && params.matches(bin)
+            && word(bin, 28)? >= 256
+            && word(bin, 32)? == 0xabcd5432
             && bin[80..112].split(|&b| b == 0).next() == Some(name.as_bytes()),
         "Unexpected ESP32-S3 application header or descriptor"
     );
     ensure!(bin[0xb0..0xd0] == elf_hash[..], "ELF SHA-256 mismatch");
     ensure!(
-        word(&bin, 4)? == entry
+        word(bin, 4)? == entry
             && sections.iter().any(|sec| sec.executable
                 && entry >= sec.addr
                 && ((entry - sec.addr) as usize) < sec.data.len()),
@@ -354,8 +406,8 @@ fn verify_image(build: &Path, name: &str, capture: Option<&[String]>) -> Result<
     let Payload {
         segments,
         mut ranges,
-    } = payload(&bin)?;
-    let bin_hash = hash(&bin);
+    } = payload(bin)?;
+    let bin_hash = hash(bin);
     // Undo the digest patch, then compare every ELF byte by load address.
     // esptool may split RAM sections to align flash and merge adjacent ones.
     bin[0xb0..0xd0].fill(0);
@@ -393,6 +445,7 @@ fn verify_image(build: &Path, name: &str, capture: Option<&[String]>) -> Result<
         }
     }
     ensure!(current.is_none(), "Extra image segment data");
+    bin[0xb0..0xd0].copy_from_slice(&elf_hash);
     Ok(json!({
         "size": bin.len(), "sha256": bin_hash, "elf_sha256": format!("{elf_hash:x}"),
         "entry": entry, "segments": segments, "partition_offset": offset, "partition_size": capacity

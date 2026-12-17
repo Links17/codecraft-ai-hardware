@@ -133,6 +133,7 @@ a failed operation must be diagnosed through `codecraft-development-debug` befor
 | Arduino board work | `devices/<board>/AGENTS.md`, `platforms/arduino/AGENTS.md`, `devices/<board>/targets/target.json`, matching entry in `docs/vendor-sources.md` |
 | New board | Part II, `docs/development/ai-guide.md` onboarding section, platform rules, `docs/vendor-sources.md` |
 | Build, tests, dependencies, partitions | `skills/codecraft-development-build/SKILL.md`, device knowledge entry, Target manifest and platform configuration (`sdkconfig.defaults`, `target.json`, as applicable) |
+| Experimental local Lite builds from existing ESP-IDF sources | Follow [Lite source builds](docs/development/lite-source.md) with a trusted local registry, pinned public key and matching CLI. Keep the original workspace and locks intact. Report unmatched inputs before selecting another backend. |
 | Firmware image planning, merging or verification | `docs/development/firmware-images.md`, `skills/codecraft-development-build/SKILL.md`, Target firmware profile and Platform implementation |
 | Flashing or on-device testing | `skills/codecraft-development-device-test/SKILL.md`, `tests/AGENTS.md`, board deployment instructions |
 | Diagnosis | `skills/codecraft-development-debug/SKILL.md`, failing command/output and affected board context |
